@@ -6,6 +6,14 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		UI.Switch("Use Red Cannon", "cannon", false),
 		UI.Switch("Use Jump Shortcuts", "jump_shortcuts", false),
 		UI.Switch("Use Glider", "glider", false),
+		UI.Slider("Glider Safety Margin", "glider_safety", 0, 10, 4, {
+			Indent = true,
+			ShowIf = { Id = "glider" },
+			Tooltip = "Extra landing floor width, height clearance, and early-close buffer in studs. Higher = safer on narrow ramps and ledges.",
+		}),
+		UI.Switch("Safe Corners & Jumps", "movement_safe_turns", true, {
+			Tooltip = "Stabilize sideways momentum on sharp turns, narrow ramps, and gap jumps so high Haste/WalkSpeed does not overshoot off ledges.",
+		}),
 	}, { Enabled = true }),
 
 	UI.Folder("Settings", {

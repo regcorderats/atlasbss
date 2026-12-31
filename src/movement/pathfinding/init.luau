@@ -20,6 +20,7 @@ const Jump = Walk.Jump
 const WalkRoute = Walk.WalkRoute
 
 const Services = require("@s/services")
+const PreRender = Services.RunService.PreRender
 const WaitWhile = Services.WaitWhile
 const Player = Services.LocalPlayer
 
@@ -208,7 +209,9 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 				const start_y = root.Position.Y
 
 				if should_jump then
-					if label == "Jump1" and humanoid.WalkSpeed > 55 then
+					if StateConfig.movement_safe_turns then
+						humanoid:Move(Vector3.zero, false)
+					elseif label == "Jump1" and humanoid.WalkSpeed > 55 then
 						task.wait(0.1)
 					end
 
@@ -224,13 +227,32 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 						break
 					end
 
+					if StateConfig.movement_safe_turns and (label == "Jump1" or humanoid.WalkSpeed > 42) then
+						const cur_pos = root.Position
+						const aim = Vector3.new(target.X - cur_pos.X, 0, target.Z - cur_pos.Z)
+						const aim_dir = if aim.Magnitude > 0.1 then aim.Unit else nil
+						Walk.BrakeMomentum(humanoid, root, aim_dir, 0.14)
+						if aim_dir and not Stopped(humanoid) then
+							humanoid:Move(aim_dir, false)
+							PreRender:Wait()
+						end
+					end
+
 					if distance > 16 or math.abs(start_y - target.Y) > 2 then
 						Jump()
 					end
 				end
 
 				const next_point = path[i + 1]
-				if not WalkRoute(humanoid, root, target, next_point and next_point.Position, start_y) then
+				const next_label = if next_point then next_point.Label else ""
+				const next_needs_brake = next_label == "Jump"
+					or next_label == "Jump1"
+					or next_label == "Glide"
+					or next_label == "MultiJump"
+					or next_label == "CoconutJump"
+				if
+					not WalkRoute(humanoid, root, target, next_point and next_point.Position, start_y, next_needs_brake)
+				then
 					failed_point = point
 					failed_prev_id = prev_id
 					success = false
