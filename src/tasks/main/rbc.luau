@@ -110,11 +110,11 @@ const function run_between_rounds(context: Types.Context, data: Types.ClientStat
 	return false
 end
 
-const RBC_MOB_BUCKETS: { [string]: string } = {
+-- Only field-bound RBC mobs require travelling to their spawn field.
+-- Mechsquito & Mega Mechsquito fly directly to the player on any field.
+const RBC_FIELD_MOBS: { [string]: string } = {
 	Cogmower = "Cog",
 	Cogturret = "CogTurret",
-	Mechsquito = "Mech",
-	["Mega Mechsquito"] = "MegaMech",
 	["Golden Cogmower"] = "GoldCog",
 }
 
@@ -287,10 +287,10 @@ Manager.Add("rbc", function(context)
 		end
 	end
 
-	-- 1. Prioritize RBC monster tasks if matching mobs are spawned
+	-- 1. Prioritize field-bound RBC monster tasks (Cogmower/Cogturret) if spawned
 	for _, t in incomplete do
 		if t.Type == "Defeat Monsters" and t.MonsterType then
-			const b_key = RBC_MOB_BUCKETS[t.MonsterType]
+			const b_key = RBC_FIELD_MOBS[t.MonsterType]
 			if b_key and fight_rbc_mob(context, b_key, t.MonsterType) then
 				return "farm"
 			end
