@@ -3,11 +3,13 @@ const State = require("@s/state")
 
 const StateConfig = require("@s/core/config").State
 const GetBuffInfo = require("@s/remotes").GetBuffInfo
+const GetBuffTile = require("@s/remotes").GetBuffTile
 
 const Items = require("@s/listeners/state").Items
 const Collected = Items.PreciseCollected
 const Group = Items.PreciseGroup
 const Bucket = Items.Precise
+const FieldBuckets = Items.Field
 
 const CheckRange = require("@s/tasks/farm/utils/check_range")
 const Hit = require("@s/tasks/farm/utils/hit")
@@ -16,6 +18,58 @@ const Services = require("@s/services")
 const CoreStats = Services.LocalPlayer.CoreStats
 const Capacity = CoreStats.Capacity
 const Pollen = CoreStats.Pollen
+
+const LINK_TOKEN_THRESHOLD = 6
+
+type CandidateTarget = {
+	ID: number,
+	Pos: Vector3,
+	End: number,
+	Mark: boolean,
+	DistSq: number,
+}
+
+type PreciseBeeGroup = {
+	GroupID: number,
+	AllCount: number,
+	TouchedCount: number,
+	AnyNonMarkTouched: boolean,
+	MarkTarget: CandidateTarget?,
+	Untouched: { CandidateTarget },
+	AllUntouchedPos: { { ID: number, Pos: Vector3, Mark: boolean } },
+}
+
+const function get_buff_state(name: string, now: number): (number, number)
+	const tile = GetBuffTile(name)
+	if not tile then
+		return 0, 0
+	end
+
+	const rem = math.max(0, tile.TimerDur - (now - tile.TimerStart))
+	return tile.Combo or 0, rem
+end
+
+const function count_field_tokens(field_name: string): number
+	const fb = FieldBuckets[field_name]
+	if not fb then
+		return 0
+	end
+
+	local count = 0
+	for _ in fb.Token do
+		count += 1
+	end
+	for _ in fb.PriorityToken do
+		count += 1
+	end
+	for _ in fb.BuffToken do
+		count += 1
+	end
+	for _ in fb.TokenLink do
+		count += 1
+	end
+	return count
+end
 
 Manager.Add("precise_avoid", function(context)
 	if not next(Bucket) then
@@ -31,106 +85,226 @@ Manager.Add("precise_avoid", function(context)
 	-- stylua: ignore end
 
 	const convert = StateConfig.convert_precise_stand
-		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
+		and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
 
 	if not StateConfig.precise and not convert then
 		return true
 	end
 
-	const started, combo = GetBuffInfo("Precision")
-
-	-- Collect all 3 targets during scorching
-	local scorching_collect_all = if StateConfig.scorching then GetBuffInfo("Scorching Star Aura") else nil
-
-	-- Collect mark if <3 during scorching
-	if scorching_collect_all then
-		local count = 0
-		for _ in Items.PreciseMark do
-			count += 1
-		end
-
-		if count < 3 then
-			scorching_collect_all = false
-		end
-	end
-
-	-- Collect mark if not scorching and combo 10 and <30s since precision started
-	const collectmark = started
-		and not scorching_collect_all
-		and StateConfig.precise_mark
-		and combo == 10
-		and workspace:GetServerTimeNow() - started < 30
-
-	const speed = State.Humanoid.WalkSpeed
+	const server_now = workspace:GetServerTimeNow()
+	const now = os.clock()
+	const speed = math.max(1, State.Humanoid.WalkSpeed)
 	const start_pos = State.Root.Position
 
-	local id, nearest_action
-	local nearest, nearestd
+	const prec_combo, prec_rem = get_buff_state("Precision", server_now)
+	const red_combo, red_rem = get_buff_state("Red Boost", server_now)
+	const focus_combo, focus_rem = get_buff_state("Focus", server_now)
+
+	local mark_count = 0
+	for _ in Items.PreciseMark do
+		mark_count += 1
+	end
+
+	const scorching_active = StateConfig.scorching and GetBuffInfo("Scorching Star Aura") ~= nil
+	const need_precision = prec_combo < 10 or prec_rem <= 18
+	const need_red_boost = red_combo < 10 or red_rem <= 8
+	const need_focus = focus_combo < 10 or focus_rem <= 8
+
+	const smart_10x = StateConfig.precise_smart_10x and not need_precision
+	const many_tokens = if smart_10x then count_field_tokens(field) >= LINK_TOKEN_THRESHOLD else false
+
+	const want_mark = not need_precision
+		and StateConfig.precise_mark
+		and (not scorching_active or mark_count < 3)
+		and mark_count < 3
+
+	-- Group all targets on this field by their Precise Bee FEID so we never mix targets across bees
+	const groups: { [number]: PreciseBeeGroup } = {}
 
 	for i, instance in Bucket do
-		if instance.Touched or instance.Field ~= field or Collected[i] then
+		if instance.Field ~= field then
 			continue
 		end
 
-		local action = "Collect"
-		if collectmark then
-			action = nil
-			local group_amount = 0
-			const group = Group[i]
-
-			for instance2, group2 in Group do
-				if group == group2 then
-					group_amount += 1
-					const target = Bucket[instance2]
-
-					if target and not target.Mark and target.Touched then
-						action = "Collect"
-					end
-				end
-			end
-
-			if not action then
-				if group_amount == 3 and instance.Mark then
-					action = "Purple"
-				else
-					const avoid = context.Avoid or {}
-					context.Avoid = avoid
-
-					avoid[instance.Position] = 8
-				end
-			end
+		const gid = Group[i] or i
+		local g: PreciseBeeGroup? = groups[gid]
+		if not g then
+			const created: PreciseBeeGroup = {
+				GroupID = gid,
+				AllCount = 0,
+				TouchedCount = 0,
+				AnyNonMarkTouched = false,
+				MarkTarget = nil,
+				Untouched = {},
+				AllUntouchedPos = {},
+			}
+			groups[gid] = created
+			g = created
 		end
 
-		if action then
-			const pos = instance.Position
-			const dx = pos.X - start_pos.X
-			const dz = pos.Z - start_pos.Z
-			const distance = dx * dx + dz * dz
+		const group_entry = g :: PreciseBeeGroup
+		group_entry.AllCount += 1
+		const is_done = instance.Touched == true or Collected[i] == true
+		const is_mark = instance.Mark == true
 
-			if instance.End - os.clock() - 0.5 < math.sqrt(distance) / speed then
-				continue
+		if is_done then
+			group_entry.TouchedCount += 1
+			if not is_mark then
+				group_entry.AnyNonMarkTouched = true
 			end
+			continue
+		end
 
-			if
-				nearestd and distance >= nearestd
-				or context.XFlame and not CheckRange(pos, context.Origin, context.Range)
-				or context.Avoid and Hit(context.Avoid, start_pos, pos)
-			then
-				continue
-			end
+		const pos = instance.Position
+		table.insert(group_entry.AllUntouchedPos, { ID = i, Pos = pos, Mark = is_mark })
 
-			id = i
-			nearest = pos
-			nearestd = distance
-			nearest_action = action
+		const dx = pos.X - start_pos.X
+		const dz = pos.Z - start_pos.Z
+		const dist_sq = dx * dx + dz * dz
+
+		if instance.End - now - 0.35 < math.sqrt(dist_sq) / speed then
+			continue
+		end
+
+		if
+			context.XFlame and not CheckRange(pos, context.Origin, context.Range)
+			or context.Avoid and Hit(context.Avoid, start_pos, pos)
+		then
+			continue
+		end
+
+		const cand: CandidateTarget = {
+			ID = i,
+			Pos = pos,
+			End = instance.End,
+			Mark = is_mark,
+			DistSq = dist_sq,
+		}
+
+		table.insert(group_entry.Untouched, cand)
+		if is_mark then
+			group_entry.MarkTarget = cand
 		end
 	end
 
-	if id and nearest_action and nearest then
+	-- Pick the best Precise Bee group (FEID) and target within that single group
+	local chosen_id: number?
+	local chosen_gid: number?
+	local chosen_action: string?
+	local chosen_pos: Vector3?
+	local chosen_rank = -1
+	local chosen_dist = math.huge
+
+	for gid, g in groups do
+		if #g.Untouched == 0 then
+			continue
+		end
+
+		local target: CandidateTarget?
+		local action: string?
+		local rank = 0
+
+		-- Decide mode for this bee's 3-target group
+		local mode = "All3"
+		if need_precision then
+			mode = "All3"
+		elseif convert then
+			if want_mark and g.AllCount == 3 and g.MarkTarget and not g.AnyNonMarkTouched then
+				mode = "Purple"
+			else
+				mode = "All3"
+			end
+		elseif smart_10x and many_tokens and not want_mark then
+			-- Act as a Token Link vacuum when 6+ tokens are on the field
+			mode = "All3"
+		elseif want_mark and g.AllCount == 3 and g.MarkTarget and not g.AnyNonMarkTouched then
+			-- Gifted Precise Mark (1/3): grants Precise Mark + 1 Focus + 2 Red Boosts
+			mode = "Purple"
+		elseif smart_10x and not many_tokens and need_red_boost then
+			-- Intentionally miss 1-2 targets to generate Red Boost (and 1 Focus if touching 1)
+			mode = "Partial"
+		end
+
+		if mode == "Purple" then
+			const mt = g.MarkTarget
+			if mt then
+				target = mt
+				action = "Purple"
+				rank = 3
+
+				const avoid = context.Avoid or {}
+				context.Avoid = avoid
+				for _, u in g.AllUntouchedPos do
+					if u.ID ~= mt.ID then
+						avoid[u.Pos] = 8
+					end
+				end
+			end
+		elseif mode == "Partial" then
+			if g.TouchedCount == 0 and (need_focus or red_combo >= 5) then
+				-- Touch only 1 nearest target (1 Focus + 2 missed Red Boosts)
+				local nearest_c: CandidateTarget?
+				for _, c in g.Untouched do
+					if not nearest_c or c.DistSq < nearest_c.DistSq then
+						nearest_c = c
+					end
+				end
+				if nearest_c then
+					target = nearest_c
+					action = "Collect"
+					rank = 1
+
+					const avoid = context.Avoid or {}
+					context.Avoid = avoid
+					for _, u in g.AllUntouchedPos do
+						if u.ID ~= nearest_c.ID then
+							avoid[u.Pos] = 6
+						end
+					end
+				end
+			else
+				-- Already touched 1 target (or Red Boost < 5): skip & avoid remaining targets so they drop Red Boost
+				const avoid = context.Avoid or {}
+				context.Avoid = avoid
+				for _, u in g.AllUntouchedPos do
+					avoid[u.Pos] = 6
+				end
+			end
+		else
+			-- Mode == "All3": stay locked on this single bee's FEID until all 3/3 are touched!
+			local nearest_c: CandidateTarget?
+			for _, c in g.Untouched do
+				if not nearest_c or c.DistSq < nearest_c.DistSq then
+					nearest_c = c
+				end
+			end
+
+			if nearest_c then
+				target = nearest_c
+				action = "Collect"
+				-- Strongly prioritize finishing a group we already started touching (1/3 or 2/3 -> 3/3)
+				rank = if g.TouchedCount > 0 then 5 else (if need_precision then 4 else 2)
+			end
+		end
+
+		if target and action then
+			if rank > chosen_rank or (rank == chosen_rank and target.DistSq < chosen_dist) then
+				chosen_rank = rank
+				chosen_dist = target.DistSq
+				chosen_id = target.ID
+				chosen_gid = gid
+				chosen_action = action
+				chosen_pos = target.Pos
+			end
+		end
+	end
+
+	if chosen_id and chosen_action and chosen_pos then
 		context.Precise = {
-			ID = id,
-			Action = nearest_action,
-			Pos = nearest,
+			ID = chosen_id,
+			Group = chosen_gid,
+			Action = chosen_action,
+			Pos = chosen_pos,
 		}
 	end
 

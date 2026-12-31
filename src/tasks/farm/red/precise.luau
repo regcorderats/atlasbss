@@ -7,6 +7,7 @@ const Hit = require("@s/tasks/farm/utils/hit")
 
 const Items = require("@s/listeners/state").Items
 const Bucket = Items.Precise
+const Group = Items.PreciseGroup
 const Collected = Items.PreciseCollected
 
 const GetMesh = require("@s/movement/pathfinding/mesh_cache")
@@ -30,6 +31,7 @@ Manager.Add("precise", function(context)
 
 	local id: number? = data.ID
 	local nearest: Vector3? = data.Pos
+	const target_group = data.Group or (if id then Group[id] or id else nil)
 	const first_target = if id then Bucket[id] else nil
 	if not id or not nearest or not first_target or first_target.Touched or Collected[id] then
 		return true
@@ -99,6 +101,11 @@ Manager.Add("precise", function(context)
 			local id2, nearest2, nearestd2
 
 			for i, instance in Bucket do
+				const same_group = target_group == nil or (Group[i] or i) == target_group
+				if not same_group then
+					continue
+				end
+
 				amount += 1
 
 				if
@@ -111,7 +118,7 @@ Manager.Add("precise", function(context)
 					const dz = instance.Position.Z - root.Position.Z
 					const distance = dx * dx + dz * dz
 
-					if instance.End - os.clock() - 0.5 < math.sqrt(distance) / speed then
+					if instance.End - os.clock() - 0.35 < math.sqrt(distance) / speed then
 						continue
 					end
 

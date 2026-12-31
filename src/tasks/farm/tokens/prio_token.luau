@@ -1,5 +1,6 @@
 const Manager = require("@s/core/manager")
 const State = require("@s/state")
+const StateConfig = require("@s/core/config").State
 
 const FarmParticle = require("@s/movement").FarmParticle
 const CheckRange = require("@s/tasks/farm/utils/check_range")
@@ -10,12 +11,79 @@ const Items = require("@s/listeners/state").Items
 const Bucket = Items.Field
 const TokensIdMap = Items.TokensIdMap
 
+const CoreStats = require("@s/services").LocalPlayer.CoreStats
+const Pollen = CoreStats.Pollen
+const Capacity = CoreStats.Capacity
+
+const LINK_TOKEN_THRESHOLD = 6
+
 const BUFF_MAX_STACKS: { [string]: number? } = {
 	Precision = 10,
 	Focus = 10,
 	["Red Boost"] = 10,
 	["Blue Boost"] = 10,
 }
+
+const function get_buff_state(name: string, server_time: number): (number, number)
+	const tile = GetBuffTile(name)
+	if not tile then
+		return 0, 0
+	end
+	return tile.Combo or 0, math.max(0, tile.TimerDur - (server_time - tile.TimerStart))
+end
+
+const function should_prio_precise_at_10x(field: any, server_time: number): boolean
+	if not StateConfig.precise_smart_10x then
+		return false
+	end
+
+	-- 1. Bag needs Precise Crosshair conversion
+	if StateConfig.convert_precise_stand then
+		const bag_pct = Pollen.Value / math.max(1, Capacity.Value) * 100
+		if bag_pct >= StateConfig.convert_precise_stand_at then
+			return true
+		end
+	end
+
+	-- 2. Many tokens on field -> treat Target Practice like a Token Link
+	local count = 0
+	for _ in field.Token do
+		count += 1
+	end
+	for _ in field.PriorityToken do
+		count += 1
+	end
+	for _ in field.BuffToken do
+		count += 1
+	end
+	if count >= LINK_TOKEN_THRESHOLD then
+		return true
+	end
+
+	-- 3. Need Precise Mark stacks
+	if StateConfig.precise_mark then
+		local marks = 0
+		for _ in Items.PreciseMark do
+			marks += 1
+		end
+		if marks < 3 then
+			return true
+		end
+	end
+
+	-- 4. Need Red Boost or Focus stacks (Precise targets spawn Focus + Red Boost)
+	const red_combo, red_rem = get_buff_state("Red Boost", server_time)
+	if red_combo < 10 or red_rem <= 8 then
+		return true
+	end
+
+	const focus_combo, focus_rem = get_buff_state("Focus", server_time)
+	if focus_combo < 10 or focus_rem <= 8 then
+		return true
+	end
+
+	return false
+end
 
 Manager.Add("prio_token", function(context)
 	const field_name = State.FieldName
@@ -106,6 +174,7 @@ Manager.Add("prio_token", function(context)
 
 		const server_time = workspace:GetServerTimeNow()
 		const prio_dist = nearestd
+		local precise_10x_useful: boolean? = nil
 
 		for i, data in bucket_buff do
 			const pos = data.Pos
@@ -126,8 +195,17 @@ Manager.Add("prio_token", function(context)
 			const combo = if tile then (tile.Combo or 0) else 0
 			const max_stacks = BUFF_MAX_STACKS[data.Name]
 			const needs_stack = max_stacks ~= nil and combo < max_stacks
+			const refresh_window = if data.Name == "Precision" then 15 else 6
 
-			if not needs_stack and time_left > 6 then
+			local useful_at_max = false
+			if data.Name == "Precision" and not needs_stack and time_left > refresh_window then
+				if precise_10x_useful == nil then
+					precise_10x_useful = should_prio_precise_at_10x(field, server_time)
+				end
+				useful_at_max = precise_10x_useful == true
+			end
+
+			if not needs_stack and not useful_at_max and time_left > refresh_window then
 				continue
 			end
 
@@ -143,14 +221,16 @@ Manager.Add("prio_token", function(context)
 				continue
 			end
 
-			-- Lower score = higher urgency: expiring buffs (<6s) first, then unmaxed stack buffs (Precision first)
+			-- Lower score = higher urgency: expiring buffs first, then unmaxed stack buffs, then smart 10x Precise
 			local score: number
-			if time_left <= 6 then
+			if time_left <= refresh_window then
 				score = if tile and tile.TimerDur > 0 then (time_left / tile.TimerDur) else 0
-			elseif data.Name == "Precision" then
+			elseif data.Name == "Precision" and needs_stack then
 				score = 1 + combo / 100
-			else
+			elseif needs_stack then
 				score = 2 + (if max_stacks then combo / max_stacks else 0)
+			else
+				score = 3
 			end
 
 			if best_score and (score > best_score or score == best_score and buff_dist and distance >= buff_dist) then

@@ -69,6 +69,7 @@ export type Context = {
 
 	Precise: {
 		ID: number,
+		Group: number?,
 		Action: string,
 		Pos: Vector3,
 	}?,

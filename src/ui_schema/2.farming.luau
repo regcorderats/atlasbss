@@ -139,6 +139,11 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 				Indent = true,
 				ShowIf = { Id = "precise" },
 			}),
+			UI.Switch("Smart 10x Precise (Link / Boost)", "precise_smart_10x", true, {
+				Indent = true,
+				ShowIf = { Id = "precise" },
+				Tooltip = "At 10x Precision: collects 3/3 as Token Link when 6+ tokens are on field, or misses 1-2 targets when Red Boost/Focus needs stacks.",
+			}),
 		}, { Enabled_D = true }),
 
 		UI.Folder("Blue", {
