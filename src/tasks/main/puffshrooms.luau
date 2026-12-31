@@ -73,29 +73,72 @@ const function get_spore_field(): string?
 	return field
 end
 
+const function has_matching_loot(bucket: Types.FieldBucket, wl: { [string]: boolean? }?): (boolean, boolean)
+	const id_map = Items.TokensIdMap
+	const has_sticker = next(bucket.Sticker) ~= nil and (not wl or wl.Sticker == true)
+
+	if not wl then
+		return has_sticker, has_sticker or next(bucket.ItemToken) ~= nil
+	end
+
+	if has_sticker then
+		return true, true
+	end
+
+	for id in bucket.ItemToken do
+		const token = id_map[id]
+		if token and token.ItemKey and wl[token.ItemKey] then
+			return false, true
+		end
+	end
+
+	if wl.Treat then
+		for id in bucket.TreatToken do
+			const token = id_map[id]
+			if token and token.ItemKey == "Treat" then
+				return false, true
+			end
+		end
+	end
+
+	return false, false
+end
+
 const function collect_loot(data: Types.Puffshroom)
+	if not StateConfig.puffs_loot then
+		return
+	end
+
+	const wl = if StateConfig.puffs_loot_filter then StateConfig.puffs_loot_items else nil
 	const options: Types.Context = {
 		Origin = data.Pos,
 		SkipFlower = true,
 
 		NoFarm = true,
 		LootOnly = true,
+		LootWhitelist = wl,
 		IgnorePrioBuff = true,
 		IgnoreTokenLink = true,
 	}
 
 	const bucket = assert(Items.Field[data.Field])
-	local end_time = os.clock() + 4
-	local last_loot
+	const start_time = os.clock()
+	const end_time = start_time + 5
+	local last_loot: number? = nil
 
 	while not Context.Cancelled and os.clock() < end_time and RunService.Heartbeat:Wait() do
-		const sticker_loot = next(bucket.Sticker) ~= nil
+		const sticker_loot, any_loot = has_matching_loot(bucket, wl)
 		options.Range = if sticker_loot then nil else 25
 
-		if sticker_loot or next(bucket.ItemToken) then
+		if any_loot then
 			last_loot = os.clock()
-		elseif last_loot and os.clock() - last_loot > 3 then
-			break
+		else
+			const seen = last_loot
+			if seen and os.clock() - seen > (if wl then 0.8 else 2) then
+				break
+			elseif not seen and wl and os.clock() - start_time > 1.5 then
+				break
+			end
 		end
 
 		Farm(options)
@@ -111,6 +154,9 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 		OneSprinkler = true,
 		Origin = data.Pos,
 		Range = 25,
+		PuffLootPriority = if StateConfig.puffs_loot and StateConfig.puffs_loot_filter
+			then StateConfig.puffs_loot_items
+			else nil,
 	}
 
 	while instance.Parent and not Context.Cancelled and RunService.Heartbeat:Wait() do

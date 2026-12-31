@@ -27,6 +27,7 @@ const function get_token(
 	const skip_overlap = context.NoFarm or context.Avoid
 		or not StateConfig.balloons and not StateConfig.marks
 
+	const loot_wl = context.LootWhitelist
 	const buckets: { Types.TokenBucket } = {
 		if context.LootOnly then field.ItemToken else field.Token,
 	}
@@ -35,12 +36,17 @@ const function get_token(
 		table.insert(buckets, field.BuffToken)
 	end
 
-	if context.LootTreats or StateConfig.honey_tokens then
+	if context.LootTreats or StateConfig.honey_tokens or (loot_wl and loot_wl.Treat) then
 		table.insert(buckets, field.TreatToken)
 	end
 
 	for _, bucket in buckets do
 		for i, entry in bucket do
+			const token = TokensIdMap[i]
+			if loot_wl and (not token or not token.ItemKey or not loot_wl[token.ItemKey]) then
+				continue
+			end
+
 			const pos = if typeof(entry) == "Vector3" then entry else entry.Pos
 
 			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
@@ -60,7 +66,6 @@ const function get_token(
 			end
 
 			if skip_overlap or CheckOverlap(pos) then
-				const token = TokensIdMap[i]
 				if token and token.End - now - 0.5 < math.sqrt(distance) / speed then
 					continue
 				end
@@ -91,7 +96,9 @@ const function get_token(
 				table.insert(buckets2, field.TokenLink)
 			end
 		elseif context.IgnorePrio then
-			table.insert(buckets2, field.Sticker)
+			if not loot_wl or loot_wl.Sticker then
+				table.insert(buckets2, field.Sticker)
+			end
 		end
 
 		for _, bucket in buckets2 do

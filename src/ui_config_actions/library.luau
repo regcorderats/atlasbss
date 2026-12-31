@@ -36,6 +36,10 @@ return function(library: Types.UI)
 		Modals.PriorityTokens(library)
 	end)
 
+	OnChange("puffs_loot_open", function()
+		Modals.PuffLoot(library)
+	end)
+
 	OnChange("farm_priorities_open", function()
 		Modals.FarmPriorities(library)
 	end)

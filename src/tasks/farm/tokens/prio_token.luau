@@ -102,33 +102,36 @@ Manager.Add("prio_token", function(context)
 	local id_bucket
 	local id, nearest, nearestd
 
+	const loot_wl = context.LootWhitelist
 	const bucket_sticker = field.Sticker
-	for i, pos in bucket_sticker do
-		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
-			continue
+	if not loot_wl or loot_wl.Sticker then
+		for i, pos in bucket_sticker do
+			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+				continue
+			end
+
+			const dx = pos.X - start_pos.X
+			const dz = pos.Z - start_pos.Z
+			const distance = dx * dx + dz * dz
+
+			if
+				nearestd and distance >= nearestd
+				or context.XFlame and not CheckRange(pos, context.Origin, context.Range)
+				or context.Avoid and Hit(context.Avoid, start_pos, pos)
+			then
+				continue
+			end
+
+			const token = TokensIdMap[i]
+			if token and token.End - now - 0.5 < math.sqrt(distance) / speed then
+				continue
+			end
+
+			id_bucket = bucket_sticker
+			id = i
+			nearest = pos
+			nearestd = distance
 		end
-
-		const dx = pos.X - start_pos.X
-		const dz = pos.Z - start_pos.Z
-		const distance = dx * dx + dz * dz
-
-		if
-			nearestd and distance >= nearestd
-			or context.XFlame and not CheckRange(pos, context.Origin, context.Range)
-			or context.Avoid and Hit(context.Avoid, start_pos, pos)
-		then
-			continue
-		end
-
-		const token = TokensIdMap[i]
-		if token and token.End - now - 0.5 < math.sqrt(distance) / speed then
-			continue
-		end
-
-		id_bucket = bucket_sticker
-		id = i
-		nearest = pos
-		nearestd = distance
 	end
 
 	const loot_only = context.LootOnly
@@ -140,6 +143,11 @@ Manager.Add("prio_token", function(context)
 			continue
 		end
 
+		const token = TokensIdMap[i]
+		if loot_wl and (not token or not token.ItemKey or not loot_wl[token.ItemKey]) then
+			continue
+		end
+
 		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
 			continue
 		end
@@ -156,7 +164,6 @@ Manager.Add("prio_token", function(context)
 			continue
 		end
 
-		const token = TokensIdMap[i]
 		if token and token.End - now - 0.5 < math.sqrt(distance) / speed then
 			continue
 		end
@@ -165,6 +172,48 @@ Manager.Add("prio_token", function(context)
 		id = i
 		nearest = pos
 		nearestd = distance
+	end
+
+	const puff_prio = context.PuffLootPriority
+	if puff_prio and not loot_only then
+		const puff_buckets: { { [number]: Vector3? } } = { bucket_items }
+		if puff_prio.Treat then
+			table.insert(puff_buckets, field.TreatToken)
+		end
+
+		for _, pb in puff_buckets do
+			for i, pos in pb do
+				const token = TokensIdMap[i]
+				if not token or not token.ItemKey or not puff_prio[token.ItemKey] then
+					continue
+				end
+
+				if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+					continue
+				end
+
+				const dx = pos.X - start_pos.X
+				const dz = pos.Z - start_pos.Z
+				const distance = dx * dx + dz * dz
+
+				if
+					nearestd and distance >= nearestd
+					or not CheckRange(pos, context.Origin, context.Range)
+					or context.Avoid and Hit(context.Avoid, start_pos, pos)
+				then
+					continue
+				end
+
+				if token.End - now - 0.5 < math.sqrt(distance) / speed then
+					continue
+				end
+
+				id_bucket = pb
+				id = i
+				nearest = pos
+				nearestd = distance
+			end
+		end
 	end
 
 	if not context.IgnorePrioBuff then

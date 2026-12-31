@@ -317,6 +317,16 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 				nil,
 				{ Field = true, Multiple = true }
 			),
+			UI.Switch("Collect Puffshroom Loot", "puffs_loot", true),
+			UI.Switch("Filter Puffshroom Loot", "puffs_loot_filter", false, {
+				Indent = true,
+				ShowIf = { Id = "puffs_loot" },
+				Tooltip = "Only collect selected items from Puffshroom drops (off = collect all item drops).",
+			}),
+			UI.Button("Configure Puffshroom Loot", "puffs_loot_open", {
+				Indent = true,
+				ShowIf = { Id = "puffs_loot" },
+			}),
 		}, { Right = true, Enabled_D = true }),
 	}),
 })

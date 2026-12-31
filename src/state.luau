@@ -66,6 +66,8 @@ export type Context = {
 	IgnoreHeight: boolean?,
 	LootOnly: boolean?,
 	LootTreats: boolean?,
+	LootWhitelist: { [string]: boolean? }?,
+	PuffLootPriority: { [string]: boolean? }?,
 
 	Precise: {
 		ID: number,

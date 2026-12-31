@@ -28,10 +28,11 @@ for _, icon in BearMorphIcons do
 	icon_to_morph[icon] = true
 end
 
-const item_icons: { [string]: boolean? } = {}
+const item_icons: { [string]: string? } = {}
 for _, decal in require("@s/services").ReplicatedStorage.EggTypes:GetChildren() do
 	if decal:IsA("Decal") then
-		item_icons[decal.Texture] = true
+		const key = string.gsub(decal.Name, "Icon$", "")
+		item_icons[decal.Texture] = key
 	end
 end
 
@@ -71,14 +72,19 @@ const function on_event(name: string, t: unknown): ...unknown
 			local bucket1: { [number]: any } = field_bucket.Token
 			local bucket2: { [number]: any }?
 			local value: any = pos
+			local item_key: string? = nil
 
 			if icon == HONEY or icon == TREAT then
 				bucket1 = field_bucket.TreatToken
+				if icon == TREAT then
+					item_key = "Treat"
+				end
 			elseif icon == TOKEN_LINK then
 				bucket1 = field_bucket.TokenLink
 			elseif rainbow then
 				bucket1 = field_bucket.PriorityToken
 				bucket2 = field_bucket.Sticker
+				item_key = "Sticker"
 			elseif icon_to_morph[icon] then
 				bucket1 = field_bucket.PriorityToken
 			else
@@ -92,8 +98,10 @@ const function on_event(name: string, t: unknown): ...unknown
 					value = { Pos = pos, Name = buff_name }
 				end
 
-				if item_icons[icon] then
+				const egg_key = item_icons[icon]
+				if egg_key then
 					bucket2 = field_bucket.ItemToken
+					item_key = egg_key
 				end
 			end
 
@@ -106,6 +114,7 @@ const function on_event(name: string, t: unknown): ...unknown
 				End = os.clock() + dur,
 				Bucket1 = bucket1,
 				Bucket2 = bucket2,
+				ItemKey = item_key,
 			}
 		end
 
