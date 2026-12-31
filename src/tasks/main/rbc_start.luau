@@ -16,15 +16,6 @@ const WaitWhile = Services.WaitWhile
 local next_wake = 0
 local failures = 0
 
-const function run_main_task(name: string, context: any, ...: any)
-	for _, entry in Manager.Queue do
-		if entry.Name == name then
-			entry.FN(context, ...)
-			return
-		end
-	end
-end
-
 const function is_prompt_open(): boolean
 	const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
 	const prompt = if gui then gui:FindFirstChild("RoboBearPrompt") else nil
@@ -32,65 +23,39 @@ const function is_prompt_open(): boolean
 end
 
 Manager.Add("rbc_start", function(context)
-	if not StateConfig.rbc_enabled or RBC.IsRoundRunning() then
-		return true
-	end
-
-	if os.clock() < next_wake or is_prompt_open() then
+	if not StateConfig.rbc_enabled then
 		return true
 	end
 
 	const data = Remotes.Cache()
-	const is_active = RBC.IsActive(data)
-	const next_round = if is_active then RBC.GetRound(data) + 1 else 1
-
-	if is_active and StateConfig.rbc_disable_at_round and next_round >= StateConfig.rbc_disable_at_round_min then
-		const notify = State.Notify
-		if notify then
-			notify("Auto RBC", `Reached round {next_round}. Auto RBC has been disabled.`)
-		end
-		Config.Set("rbc_enabled", false)
+	if RBC.IsActive(data) then
+		Manager.EnabledTasks.rbc = true
 		return false
 	end
 
-	if is_active then
-		if not RBC.BuyDrives(context, data) then
-			return false
-		end
+	if is_prompt_open() or Dialog.Visible then
+		task.wait(0.15)
+		return false
+	end
 
-		if StateConfig.rbc_boosters and next_round >= StateConfig.rbc_boosters_round then
-			run_main_task("boosters", context, true)
-			if context.Cancelled then
-				return false
-			end
-		end
+	if os.clock() < next_wake then
+		return true
+	end
 
-		if StateConfig.rbc_stacker and next_round >= StateConfig.rbc_stacker_round then
-			run_main_task("stacker", context, true)
-			if context.Cancelled then
-				return false
-			end
-		end
-
-		if not RBC.EquipGear(next_round, StateConfig.rbc_preset) then
-			return false
-		end
-	else
-		if (data.Eggs.RoboPass or 0) <= 0 then
-			if not RBC.BuyRoboPass(context, data) then
-				next_wake = os.clock() + 30
-				return true
-			end
-
-			if context.Cancelled then
-				return false
-			end
-		end
-
-		if (Remotes.Cache().Eggs.RoboPass or 0) <= 0 then
+	if (data.Eggs.RoboPass or 0) <= 0 then
+		if not RBC.BuyRoboPass(context, data) then
 			next_wake = os.clock() + 30
 			return true
 		end
+
+		if context.Cancelled then
+			return false
+		end
+	end
+
+	if (Remotes.Cache().Eggs.RoboPass or 0) <= 0 then
+		next_wake = os.clock() + 30
+		return true
 	end
 
 	const npc = Remotes.NPCData["Robo Bear"]
@@ -102,7 +67,7 @@ Manager.Add("rbc_start", function(context)
 	end
 
 	const console = assert(State.Console)
-	console.Status(true, if is_active then `Starting RBC Round {next_round}` else "Starting Robo Bear Challenge")
+	console.Status(true, "Starting Robo Bear Challenge")
 
 	if not Movement.Move(platform.Position, "Robo Bear", nil, true) then
 		if not context.Cancelled then
@@ -124,7 +89,8 @@ Manager.Add("rbc_start", function(context)
 		return not context.Cancelled and not Dialog.Visible and not is_prompt_open()
 	end, 4)
 
-	next_wake = os.clock() + 4
+	-- Hand control to priority #3 rbc task while dialog/prompts open for Round 1
+	Manager.EnabledTasks.rbc = true
 	return false
 end, { "Passive" })
 

@@ -10,6 +10,13 @@ const Items = require("@s/listeners/state").Items
 const Bucket = Items.Field
 const TokensIdMap = Items.TokensIdMap
 
+const BUFF_MAX_STACKS: { [string]: number? } = {
+	Precision = 10,
+	Focus = 10,
+	["Red Boost"] = 10,
+	["Blue Boost"] = 10,
+}
+
 Manager.Add("prio_token", function(context)
 	const field_name = State.FieldName
 	const field = if field_name then Bucket[field_name] else nil
@@ -94,7 +101,8 @@ Manager.Add("prio_token", function(context)
 
 	if not context.IgnorePrioBuff then
 		const bucket_buff = field.BuffToken
-		local nearest_time, buff_dist
+		local best_score: number?
+		local buff_dist: number?
 
 		const server_time = workspace:GetServerTimeNow()
 		const prio_dist = nearestd
@@ -115,13 +123,16 @@ Manager.Add("prio_token", function(context)
 
 			const tile = GetBuffTile(data.Name)
 			const time_left = if tile then (tile.TimerDur - (server_time - tile.TimerStart)) else 0
-			const time_left_p = if tile then (time_left / tile.TimerDur) else 0
+			const combo = if tile then (tile.Combo or 0) else 0
+			const max_stacks = BUFF_MAX_STACKS[data.Name]
+			const needs_stack = max_stacks ~= nil and combo < max_stacks
+
+			if not needs_stack and time_left > 6 then
+				continue
+			end
 
 			if
-				time_left > 4
-				or nearest_time and time_left_p > nearest_time
-				or nearest_time and time_left_p == nearest_time and buff_dist and distance >= buff_dist
-				or not CheckRange(pos, context.Origin, context.Range)
+				not CheckRange(pos, context.Origin, context.Range)
 				or context.Avoid and Hit(context.Avoid, start_pos, pos)
 			then
 				continue
@@ -132,7 +143,21 @@ Manager.Add("prio_token", function(context)
 				continue
 			end
 
-			nearest_time = time_left_p
+			-- Lower score = higher urgency: expiring buffs (<6s) first, then unmaxed stack buffs (Precision first)
+			local score: number
+			if time_left <= 6 then
+				score = if tile and tile.TimerDur > 0 then (time_left / tile.TimerDur) else 0
+			elseif data.Name == "Precision" then
+				score = 1 + combo / 100
+			else
+				score = 2 + (if max_stacks then combo / max_stacks else 0)
+			end
+
+			if best_score and (score > best_score or score == best_score and buff_dist and distance >= buff_dist) then
+				continue
+			end
+
+			best_score = score
 			buff_dist = distance
 
 			id_bucket = bucket_buff
@@ -142,7 +167,7 @@ Manager.Add("prio_token", function(context)
 		end
 	end
 
-	return if nearest and id then FarmParticle(nearest, 4, id_bucket, id, true) else true
+	return if nearest and id then FarmParticle(nearest, 2.4, id_bucket, id, true) else true
 end, { "IgnorePrio" })
 
 Manager.EnabledTasks.prio_token = true

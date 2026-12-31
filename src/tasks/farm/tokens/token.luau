@@ -31,6 +31,10 @@ const function get_token(
 		if context.LootOnly then field.ItemToken else field.Token,
 	}
 
+	if not context.LootOnly then
+		table.insert(buckets, field.BuffToken)
+	end
+
 	if context.LootTreats or StateConfig.honey_tokens then
 		table.insert(buckets, field.TreatToken)
 	end
@@ -155,7 +159,7 @@ Manager.Add("token", function(context)
 		id_bucket, id, nearest, nearestd = get_token(context, field, nearestd, start_pos, speed, now)
 	end
 
-	return if nearest and id then FarmParticle(nearest, 4, id_bucket, id, true) else true
+	return if nearest and id then FarmParticle(nearest, 2.4, id_bucket, id, true) else true
 end)
 
 Manager.EnabledTasks.token = true

@@ -15,6 +15,22 @@ return UI.Tab("RBC", "rbxassetid://113324128574355", {
 			"White",
 			"Glitched",
 		}, nil, { Drives = true, Multiple = true }),
+		UI.Switch("Auto Use Drives", "rbc_use_drives", false),
+		UI.Dropdown("Drives To Use", "rbc_drives_to_use", {
+			"Blue",
+			"Red",
+			"White",
+			"Glitched",
+		}, nil, { Drives = true, Multiple = true, Indent = true, ShowIf = { Id = "rbc_use_drives" } }),
+		UI.Slider("Minimum Round (Drives)", "rbc_drives_min_round", 1, 25, 1, {
+			Indent = true,
+			ShowIf = { Id = "rbc_use_drives" },
+		}),
+		UI.Switch("Farm Drives For Digital Bee", "rbc_farm_digital_drives", false, {
+			Indent = true,
+			ShowIf = { Id = "rbc_use_drives" },
+			Tooltip = "Only uses drives once Digital Bee is active in your RBC hive (skips maxed 500/500 drives)",
+		}),
 		UI.Switch("Quit When Reached Round", "rbc_quit_at_round", false),
 		UI.Switch(
 			"Disable RBC When Reached Round",

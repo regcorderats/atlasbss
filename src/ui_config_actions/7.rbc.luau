@@ -15,7 +15,7 @@ const function refresh()
 	RBC.SetPromptListeners(enabled)
 
 	Manager.Cancel("rbc_start", enabled, State.Task1, "Cancelled", true)
-	Manager.Cancel("rbc", enabled and RBC.IsRoundRunning(), State.Task1, "Cancelled", true)
+	Manager.Cancel("rbc", enabled and RBC.IsActive(), State.Task1, "Cancelled", true)
 end
 
 refresh()

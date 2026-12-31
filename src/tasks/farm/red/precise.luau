@@ -54,7 +54,7 @@ Manager.Add("precise", function(context)
 			return false
 		else
 			for _, point in waypoints do
-				if not FarmParticle(point.Position, 4, Bucket, id) then
+				if not FarmParticle(point.Position, 3, Bucket, id) then
 					return false
 				end
 			end
@@ -86,7 +86,7 @@ Manager.Add("precise", function(context)
 		const end_time = os.clock() + 4
 
 		while nearest and os.clock() < end_time and RunService.Heartbeat:Wait() do
-			if not FarmParticle(nearest, 6, Bucket, id, nil, true) then
+			if not FarmParticle(nearest, 3, Bucket, id, nil, true) then
 				return false
 			end
 
@@ -132,7 +132,7 @@ Manager.Add("precise", function(context)
 				id = id2
 			end
 		end
-	elseif not FarmParticle(nearest, 6, Bucket, id, nil, true) then
+	elseif not FarmParticle(nearest, 3, Bucket, id, nil, true) then
 		return true
 	end
 

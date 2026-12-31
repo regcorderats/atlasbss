@@ -204,7 +204,7 @@ const DRIVE_BUNDLES: { [string]: { Bundle: string, EggKey: string } } = {
 }
 
 local last_pass_buy = 0
-local prompt_busy = false
+local prompt_seq = 0
 local round_drives_used: { [string]: number } = {}
 local last_material_round = 0
 
@@ -650,15 +650,18 @@ const function SetPromptListeners(enabled: boolean)
 	Listeners.Add(
 		"rbc_quest_sel",
 		Events.RoboBearQuestSelect.OnClientEvent:Connect(function(options, max_rerolls)
-			if not StateConfig.rbc_enabled or not State.Active or prompt_busy then
+			if not StateConfig.rbc_enabled or not State.Active then
 				return
 			end
-			prompt_busy = true
+			prompt_seq += 1
+			const seq = prompt_seq
 			task.spawn(function()
-				task.wait(0.55)
+				task.wait(0.45)
+				if seq ~= prompt_seq or not StateConfig.rbc_enabled or not State.Active then
+					return
+				end
 				const ok, choice = pcall(ChooseQuest, options, max_rerolls)
-				prompt_busy = false
-				if not ok or not StateConfig.rbc_enabled then
+				if not ok or seq ~= prompt_seq or not StateConfig.rbc_enabled then
 					return
 				end
 
@@ -674,15 +677,18 @@ const function SetPromptListeners(enabled: boolean)
 	Listeners.Add(
 		"rbc_bee_sel",
 		Events.RoboBearBeeSelect.OnClientEvent:Connect(function(options)
-			if not StateConfig.rbc_enabled or not State.Active or prompt_busy then
+			if not StateConfig.rbc_enabled or not State.Active then
 				return
 			end
-			prompt_busy = true
+			prompt_seq += 1
+			const seq = prompt_seq
 			task.spawn(function()
-				task.wait(0.55)
+				task.wait(0.45)
+				if seq ~= prompt_seq or not StateConfig.rbc_enabled or not State.Active then
+					return
+				end
 				const ok, choice = pcall(ChooseBee, options)
-				prompt_busy = false
-				if not ok or not StateConfig.rbc_enabled then
+				if not ok or seq ~= prompt_seq or not StateConfig.rbc_enabled then
 					return
 				end
 
@@ -698,14 +704,17 @@ const function SetPromptListeners(enabled: boolean)
 	Listeners.Add(
 		"rbc_upg_sel",
 		Events.RoboBearUpgradeSelect.OnClientEvent:Connect(function(options)
-			if not StateConfig.rbc_enabled or not State.Active or prompt_busy then
+			if not StateConfig.rbc_enabled or not State.Active then
 				return
 			end
-			prompt_busy = true
+			prompt_seq += 1
+			const seq = prompt_seq
 			task.spawn(function()
-				task.wait(0.55)
+				task.wait(0.45)
+				if seq ~= prompt_seq or not StateConfig.rbc_enabled or not State.Active then
+					return
+				end
 				pcall(ProcessUpgrades, options)
-				prompt_busy = false
 			end)
 		end)
 	)
@@ -854,7 +863,69 @@ const function EquipGear(round: number, color: string): boolean
 	return true
 end
 
-const function RunMaterials(data: Types.ClientStatCache, round: number)
+const DRIVE_USE_MAP: { { Color: string, Name: string, EggKey: string } } = {
+	{ Color = "Red", Name = "Red Drive", EggKey = "RedDrive" },
+	{ Color = "Blue", Name = "Blue Drive", EggKey = "BlueDrive" },
+	{ Color = "White", Name = "White Drive", EggKey = "WhiteDrive" },
+	{ Color = "Glitched", Name = "Glitched Drive", EggKey = "GlitchedDrive" },
+}
+
+const function is_drive_capped_for_digital(data: Types.ClientStatCache, egg_key: string): boolean
+	const dbc = Remotes.DigitalBeeConstants
+	const max_each = dbc.MAX_DRIVES_PER_TYPE or 500
+	const cur = dbc.GetDriveEnhancementCount(data, egg_key)
+	return type(cur) == "number" and cur >= max_each
+end
+
+const function RunDrives(data: Types.ClientStatCache, challenge: any, round: number)
+	if not StateConfig.rbc_use_drives or round < StateConfig.rbc_drives_min_round then
+		return
+	end
+
+	const selected = StateConfig.rbc_drives_to_use
+	if not next(selected) then
+		return
+	end
+
+	const digital_only = StateConfig.rbc_farm_digital_drives
+	if digital_only and not IsDigitalBeeActive(data, challenge) then
+		return
+	end
+
+	if round ~= last_material_round then
+		table.clear(round_drives_used)
+		last_material_round = round
+	end
+
+	const times = data.PlayerActiveTimes
+	const now = workspace:GetServerTimeNow()
+	const console = assert(State.Console)
+
+	for _, drive in DRIVE_USE_MAP do
+		if not selected[drive.Color] then
+			continue
+		end
+
+		if (data.Eggs[drive.EggKey] or 0) <= 0 then
+			continue
+		end
+
+		if round_drives_used[drive.Name] == round then
+			continue
+		end
+
+		if digital_only and is_drive_capped_for_digital(data, drive.EggKey) then
+			continue
+		end
+
+		round_drives_used[drive.Name] = round
+		console.Log("RBC using drive:", drive.Name)
+		Remotes.Event.PlayerActivesCommand({ Name = drive.Name :: any })
+		times[drive.Name] = now
+	end
+end
+
+const function RunMaterials(data: Types.ClientStatCache, round: number, challenge: any?)
 	if not StateConfig.rbc_materials then
 		return
 	end
@@ -867,6 +938,8 @@ const function RunMaterials(data: Types.ClientStatCache, round: number)
 	const times = data.PlayerActiveTimes
 	const now = workspace:GetServerTimeNow()
 	const console = assert(State.Console)
+	const active_ch = challenge or GetActiveChallenge(data)
+	const digital_only = StateConfig.rbc_farm_digital_drives
 
 	for _, mat in RBC_MATERIAL_LIST do
 		const prefix = "rbc_mat_" .. string.lower(mat.EggKey)
@@ -886,6 +959,12 @@ const function RunMaterials(data: Types.ClientStatCache, round: number)
 
 		const is_drive = string.find(mat.Name, "Drive", 1, true) ~= nil
 		if is_drive then
+			if
+				digital_only
+				and (not IsDigitalBeeActive(data, active_ch) or is_drive_capped_for_digital(data, mat.EggKey))
+			then
+				continue
+			end
 			if round_drives_used[mat.Name] == round then
 				continue
 			end
@@ -908,11 +987,13 @@ return {
 	GetActiveChallenge = GetActiveChallenge,
 	IsActive = IsActive,
 	IsRoundRunning = IsRoundRunning,
+	IsDigitalBeeActive = IsDigitalBeeActive,
 	GetRound = GetRound,
 	GetBestField = GetBestField,
 	SetPromptListeners = SetPromptListeners,
 	BuyDrives = BuyDrives,
 	BuyRoboPass = BuyRoboPass,
 	EquipGear = EquipGear,
+	RunDrives = RunDrives,
 	RunMaterials = RunMaterials,
 }

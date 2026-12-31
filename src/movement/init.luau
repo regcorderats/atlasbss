@@ -183,6 +183,7 @@ const function FarmParticle<K, V>(
 
 	local last, walking = root.Position, nil
 	local stuck = 0
+	local near_since: number? = nil
 
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
@@ -212,24 +213,56 @@ const function FarmParticle<K, V>(
 					RunService.Heartbeat:Wait()
 					continue
 				end
-			else
-				if collect and id then
+			elseif collect and id then
+				const entry = if bucket then (bucket :: any)[id] else nil
+				if entry and entry.Touched then
 					Items.PreciseCollected[id] = true
-				elseif remove and bucket and id then
-					bucket[id] = nil
+					return true
 				end
 
+				const now = os.clock()
+				const since = near_since or now
+				near_since = since
+
+				if now - since >= 0.25 then
+					Items.PreciseCollected[id] = true
+					return true
+				end
+
+				if distance > 1 then
+					humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+				end
+				RunService.PreRender:Wait()
+				continue
+			elseif remove and bucket and id then
+				const now = os.clock()
+				const since = near_since or now
+				near_since = since
+
+				if now - since >= 0.15 then
+					bucket[id] = nil
+					return true
+				end
+
+				if distance > 0.6 then
+					humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+				end
+				RunService.PreRender:Wait()
+				continue
+			else
 				return true
 			end
+		else
+			near_since = nil
 		end
 
 		walking = true
 		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
 		const dt = RunService.PreRender:Wait()
 
-		if os.clock() - start > 0.2 and (root.Position - last).Magnitude < 0.1 then
+		if os.clock() - start > 0.25 and (root.Position - last).Magnitude < 0.1 then
 			stuck += dt
-			if stuck > 0.1 then
+			if stuck > 0.35 then
 				return false
 			end
 		else

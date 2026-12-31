@@ -12,10 +12,103 @@ const Movement = require("@s/movement")
 const Items = require("@s/listeners/state").Items
 
 const Combat = require("@s/features/combat")
+const Dialog = require("@s/features/dialog").Gui
 const RBC = require("@s/features/rbc")
 const Remotes = require("@s/remotes")
 const Services = require("@s/services")
+const Player = Services.LocalPlayer
 const WaitWhile = Services.WaitWhile
+
+local between_failures = 0
+local next_between_retry = 0
+
+const function is_prompt_open(): boolean
+	const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
+	const prompt = if gui then gui:FindFirstChild("RoboBearPrompt") else nil
+	return prompt ~= nil and prompt:IsA("GuiObject") and prompt.Visible
+end
+
+const function run_main_task(name: string, context: Types.Context, ...: any)
+	for _, entry in Manager.Queue do
+		if entry.Name == name then
+			entry.FN(context, ...)
+			return
+		end
+	end
+end
+
+const function run_between_rounds(context: Types.Context, data: Types.ClientStatCache): boolean
+	const next_round = RBC.GetRound(data) + 1
+
+	if StateConfig.rbc_disable_at_round and next_round >= StateConfig.rbc_disable_at_round_min then
+		const notify = State.Notify
+		if notify then
+			notify("Auto RBC", `Reached round {next_round}. Auto RBC has been disabled.`)
+		end
+		Config.Set("rbc_enabled", false)
+		return false
+	end
+
+	if os.clock() < next_between_retry then
+		task.wait(0.2)
+		return false
+	end
+
+	if not RBC.BuyDrives(context, data) then
+		return false
+	end
+
+	if StateConfig.rbc_boosters and next_round >= StateConfig.rbc_boosters_round then
+		run_main_task("boosters", context, true)
+		if context.Cancelled then
+			return false
+		end
+	end
+
+	if StateConfig.rbc_stacker and next_round >= StateConfig.rbc_stacker_round then
+		run_main_task("stacker", context, true)
+		if context.Cancelled then
+			return false
+		end
+	end
+
+	if not RBC.EquipGear(next_round, StateConfig.rbc_preset) then
+		return false
+	end
+
+	const npc = Remotes.NPCData["Robo Bear"]
+	const model = if npc then npc.Model else nil
+	const platform = if model then model:FindFirstChild("Platform") else nil
+	if not model or not platform or not platform:IsA("BasePart") then
+		next_between_retry = os.clock() + 5
+		return false
+	end
+
+	const console = assert(State.Console)
+	console.Status(true, `Starting RBC Round {next_round}`)
+
+	if not Movement.Move(platform.Position, "Robo Bear", nil, true) then
+		if not context.Cancelled then
+			between_failures += 1
+			next_between_retry = os.clock() + math.min(5 * 2 ^ (between_failures - 1), 60)
+		end
+		return false
+	end
+
+	if context.Cancelled then
+		return false
+	end
+	between_failures = 0
+
+	State.TalkingToRoboBear = os.clock()
+	Remotes.Button("NPCs", nil, Player, model)
+
+	WaitWhile(function()
+		return not context.Cancelled and not Dialog.Visible and not is_prompt_open()
+	end, 4)
+
+	return false
+end
 
 const RBC_MOB_BUCKETS: { [string]: string } = {
 	Cogmower = "Cog",
@@ -104,13 +197,36 @@ const function get_field_color(field_name: string?): string
 end
 
 Manager.Add("rbc", function(context)
-	const data = Remotes.Cache()
-	const challenge = RBC.GetActiveChallenge(data)
-
-	if not StateConfig.rbc_enabled or not RBC.IsRoundRunning(data) or not challenge then
+	if not StateConfig.rbc_enabled then
 		Manager.EnabledTasks.rbc = nil
 		return true
 	end
+
+	if is_prompt_open() or Dialog.Visible then
+		task.wait(0.15)
+		return false
+	end
+
+	const data = Remotes.Cache()
+	const challenge = RBC.GetActiveChallenge(data)
+
+	if not challenge then
+		const talking = State.TalkingToRoboBear
+		if talking and os.clock() - talking < 3.5 then
+			task.wait(0.15)
+			return false
+		end
+
+		Manager.EnabledTasks.rbc = nil
+		return true
+	end
+
+	if not RBC.IsRoundRunning(data) then
+		return run_between_rounds(context, data)
+	end
+
+	between_failures = 0
+	next_between_retry = 0
 
 	const round = challenge.Round or 1
 
@@ -162,7 +278,8 @@ Manager.Add("rbc", function(context)
 		return false
 	end
 
-	RBC.RunMaterials(data, round)
+	RBC.RunDrives(data, challenge, round)
+	RBC.RunMaterials(data, round, challenge)
 
 	if StateConfig.rbc_gold_cog and round <= StateConfig.rbc_gold_cog_max and next(Items.GoldCog) then
 		if fight_rbc_mob(context, "GoldCog", "Golden Cogmower") then
