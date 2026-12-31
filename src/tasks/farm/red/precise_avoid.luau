@@ -13,6 +13,7 @@ const FieldBuckets = Items.Field
 
 const CheckRange = require("@s/tasks/farm/utils/check_range")
 const Hit = require("@s/tasks/farm/utils/hit")
+const FieldColors = require("@s/movement/field").FieldColors
 
 const Services = require("@s/services")
 const CoreStats = Services.LocalPlayer.CoreStats
@@ -111,6 +112,8 @@ Manager.Add("precise_avoid", function(context)
 
 	const smart_10x = StateConfig.precise_smart_10x and not need_precision
 	const many_tokens = if smart_10x then count_field_tokens(field) >= LINK_TOKEN_THRESHOLD else false
+	const field_color = FieldColors[field]
+	const red_useful = field_color == nil or field_color == "Red"
 
 	const want_mark = not need_precision
 		and StateConfig.precise_mark
@@ -219,7 +222,7 @@ Manager.Add("precise_avoid", function(context)
 		elseif want_mark and g.AllCount == 3 and g.MarkTarget and not g.AnyNonMarkTouched then
 			-- Gifted Precise Mark (1/3): grants Precise Mark + 1 Focus + 2 Red Boosts
 			mode = "Purple"
-		elseif smart_10x and not many_tokens and need_red_boost then
+		elseif smart_10x and not many_tokens and red_useful and need_red_boost then
 			-- Intentionally miss 1-2 targets to generate Red Boost (and 1 Focus if touching 1)
 			mode = "Partial"
 		end
@@ -250,7 +253,7 @@ Manager.Add("precise_avoid", function(context)
 				end
 				if nearest_c then
 					target = nearest_c
-					action = "Collect"
+					action = "Single"
 					rank = 1
 
 					const avoid = context.Avoid or {}
@@ -280,7 +283,7 @@ Manager.Add("precise_avoid", function(context)
 
 			if nearest_c then
 				target = nearest_c
-				action = "Collect"
+				action = "All3"
 				-- Strongly prioritize finishing a group we already started touching (1/3 or 2/3 -> 3/3)
 				rank = if g.TouchedCount > 0 then 5 else (if need_precision then 4 else 2)
 			end

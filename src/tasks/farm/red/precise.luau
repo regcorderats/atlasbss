@@ -73,6 +73,7 @@ Manager.Add("precise", function(context)
 
 			if convert or StateConfig.convert_precise_stand and not GetBuffInfo("Scorching Star Aura") then
 				context.Priority = Manager.Priorities.precise_avoid
+				State.Humanoid:Move(Vector3.zero, false)
 				const end_time = os.clock() + 4
 
 				while not context.Cancelled and not context.Cancelled2 and Bucket[id] and os.clock() < end_time do
@@ -82,23 +83,23 @@ Manager.Add("precise", function(context)
 
 			return true
 		end
-	elseif convert then
+	elseif data.Action == "All3" or convert then
 		-- stylua: ignore start
 		const field = State.FieldName
 		if not field then return false end
 		-- stylua: ignore end
 
 		const root = State.Root
-		const speed = State.Humanoid.WalkSpeed
-		const end_time = os.clock() + 4
+		const speed = math.max(1, State.Humanoid.WalkSpeed)
+		const end_time = os.clock() + 4.5
 
-		while nearest and os.clock() < end_time and RunService.Heartbeat:Wait() do
+		while nearest and os.clock() < end_time do
 			if not FarmParticle(nearest, 3, Bucket, id, nil, true) then
 				return false
 			end
 
 			local valid, amount = 0, 0
-			local id2, nearest2, nearestd2
+			local id2: number?, nearest2: Vector3?, nearestd2: number?
 
 			for i, instance in Bucket do
 				const same_group = target_group == nil or (Group[i] or i) == target_group
@@ -131,12 +132,18 @@ Manager.Add("precise", function(context)
 				end
 			end
 
-			if amount > 2 and valid == 0 then
-				context.Priority = Manager.Priorities.precise_avoid
+			if valid == 0 then
+				convert = StateConfig.convert_precise_stand
+					and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
 
-				WaitWhile(function()
-					return not context.Cancelled and not context.Cancelled2 and id ~= nil and Bucket[id] ~= nil
-				end, 4)
+				if convert and amount > 2 then
+					context.Priority = Manager.Priorities.precise_avoid
+					State.Humanoid:Move(Vector3.zero, false)
+
+					WaitWhile(function()
+						return not context.Cancelled and not context.Cancelled2 and id ~= nil and Bucket[id] ~= nil
+					end, 4)
+				end
 
 				return true
 			else

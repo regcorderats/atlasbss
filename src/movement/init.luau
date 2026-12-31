@@ -179,6 +179,7 @@ const function FarmParticle<K, V>(
 	const humanoid = State.Humanoid
 
 	const range_sq = range * range
+	const disk_sq = math.max(range_sq, 4.25 * 4.25)
 	const start = os.clock()
 
 	local last, walking = root.Position, nil
@@ -197,7 +198,7 @@ const function FarmParticle<K, V>(
 		const dz = pos.Z - player_pos.Z
 		const distance = dx * dx + dz * dz
 
-		if distance < range_sq then
+		if distance < range_sq or (collect and near_since ~= nil and distance <= disk_sq) then
 			if cloud then
 				const now = workspace:GetServerTimeNow()
 				for _, v in CLOUD_BOOSTS do
@@ -224,31 +225,21 @@ const function FarmParticle<K, V>(
 				const since = near_since or now
 				near_since = since
 
-				if now - since >= 0.25 then
+				if now - since >= 0.18 then
 					Items.PreciseCollected[id] = true
 					return true
 				end
 
-				if distance > 1 then
+				if distance > 4 then
 					humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+				else
+					humanoid:Move(Vector3.zero, false)
 				end
 				RunService.PreRender:Wait()
 				continue
 			elseif remove and bucket and id then
-				const now = os.clock()
-				const since = near_since or now
-				near_since = since
-
-				if now - since >= 0.15 then
-					bucket[id] = nil
-					return true
-				end
-
-				if distance > 0.6 then
-					humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-				end
-				RunService.PreRender:Wait()
-				continue
+				bucket[id] = nil
+				return true
 			else
 				return true
 			end
