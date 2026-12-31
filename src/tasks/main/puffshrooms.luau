@@ -27,43 +27,25 @@ const function get_distance(pos: Vector3): number
 	return dx * dx + dz * dz
 end
 
-const function is_better(a: Types.Puffshroom, b: Types.Puffshroom): boolean
-	if a.Rarity ~= b.Rarity then
-		return a.Rarity > b.Rarity
-	end
-
-	const prio_a = Puffshrooms.IsPriorityField(a.Field)
-	const prio_b = Puffshrooms.IsPriorityField(b.Field)
-
-	if prio_a ~= prio_b then
-		return prio_a
-	end
-
-	const cur_field = FindField(State.Root.Position) or State.FieldName
-	const same_a = cur_field ~= nil and a.Field == cur_field
-	const same_b = cur_field ~= nil and b.Field == cur_field
-
-	if StateConfig.puffs_high_lvl_priority and a.Level ~= b.Level then
-		-- Finish same-field puffshrooms unless another field is at least 2 levels higher
-		if same_a ~= same_b and math.abs(a.Level - b.Level) < 2 then
-			return same_a
-		end
-		return a.Level > b.Level
-	end
-
-	if same_a ~= same_b then
-		return same_a
-	end
-
-	return get_distance(a.Pos) < get_distance(b.Pos)
-end
-
 const function get_best_puff(): (Instance?, Types.Puffshroom?)
-	local id
-	local best
+	const sync = Items.PuffshroomSync
+	if sync then
+		sync()
+	end
+
+	const origin = State.Root.Position
+	const cur_field = FindField(origin) or State.FieldName
+
+	local id: Instance?
+	local best: Types.Puffshroom?
 
 	for instance, data in Bucket do
-		if Puffshrooms.IsAllowed(data) and (not best or is_better(data, best)) then
+		if not instance.Parent then
+			Bucket[instance] = nil
+			continue
+		end
+
+		if Puffshrooms.IsAllowed(data) and (not best or Puffshrooms.IsBetter(data, best, cur_field, origin)) then
 			id = instance
 			best = data
 		end
@@ -172,8 +154,12 @@ const function collect_loot(data: Types.Puffshroom)
 end
 
 const function farm_puff(instance: Instance, data: Types.Puffshroom)
+	Puffshrooms.RefreshData(data)
 	const console = assert(State.Console)
-	console.Status(nil, `Farming lvl {data.Level} {string.lower(data.RarityName)} puffshroom in {data.Field}`)
+	console.Status(
+		nil,
+		`Farming lvl {Puffshrooms.GetLevel(data)} {string.lower(data.RarityName)} puffshroom in {data.Field}`
+	)
 	SetField(data.Field, true)
 
 	const options: Types.Context = {
@@ -187,7 +173,21 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 	}
 
 	while instance.Parent and not Context.Cancelled and RunService.Heartbeat:Wait() do
-		if FindField(State.Root.Position) == data.Field and get_distance(data.Pos) > 400 then
+		const physical_field = FindField(State.Root.Position)
+
+		-- While still traveling to another field, re-check if a strictly better puffshroom is available
+		if physical_field ~= data.Field then
+			if not Puffshrooms.IsAllowed(data) then
+				Items.PuffshroomCurrent = nil
+				return
+			end
+
+			const better_inst, better_data = get_best_puff()
+			if better_inst and better_data and better_inst ~= instance then
+				Items.PuffshroomCurrent = better_inst
+				return
+			end
+		elseif get_distance(data.Pos) > 400 then
 			FarmParticle(data.Pos, 12)
 			if Context.Cancelled or not instance.Parent then
 				break
@@ -201,12 +201,18 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 		return
 	end
 
+	Items.PuffshroomCurrent = nil
 	Items.PuffshroomLooting = true
 	collect_loot(data)
 	Items.PuffshroomLooting = nil
 end
 
 Manager.Add("puffshrooms", function()
+	const sync = Items.PuffshroomSync
+	if sync then
+		sync()
+	end
+
 	if not next(Bucket) and not next(Spores) then
 		Manager.EnabledTasks.puffshrooms = nil
 		return true
@@ -217,9 +223,9 @@ Manager.Add("puffshrooms", function()
 	end
 
 	local current = Items.PuffshroomCurrent
-	local data = if current then Bucket[current] else nil
+	local data = if current and current.Parent then Bucket[current] else nil
 
-	if not data then
+	if not data or not Puffshrooms.IsAllowed(data) then
 		current, data = get_best_puff()
 		Items.PuffshroomCurrent = current
 	end

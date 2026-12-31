@@ -3,11 +3,13 @@ const Types = require("@s/types")
 export type Puffshroom = {
 	read Rarity: number,
 	read RarityName: string,
-	read Level: number,
-	read TimeLabel: TextLabel,
+	Level: number,
+	TimeLabel: TextLabel?,
+	read NameLabel: TextLabel?,
+	read Stem: BasePart?,
 
-	read Pos: Vector3,
-	read Field: string,
+	Pos: Vector3,
+	Field: string,
 }
 
 export type PuffshroomSporeEventData = {
@@ -25,6 +27,7 @@ export type PuffshroomsState = {
 	PuffshroomSpore: { [Vector3]: PuffshroomSpore? },
 	PuffshroomCurrent: Instance?,
 	PuffshroomLooting: boolean?,
+	PuffshroomSync: (() -> ())?,
 }
 
 return function(items: Types.ItemsState)
