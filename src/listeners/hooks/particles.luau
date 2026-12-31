@@ -11,6 +11,7 @@ const FieldNames = Field.FieldNames
 const FindField = Field.Find
 
 const StateHooks = require("@s/listeners/state")
+const Listeners = require("@s/core/listeners")
 const Hooks = StateHooks.List
 const Items = StateHooks.Items
 
@@ -33,6 +34,7 @@ const Precise = Items.Precise
 const PreciseGroup = Items.PreciseGroup
 
 const Fields = Items.Field
+const PetalIdMap = Items.PetalIdMap
 const server_time = workspace.ServerTime
 const clock = os.clock
 const beam_dur_obj = require("@s/services").ReplicatedStorage.Config:FindFirstChild("TargetPracticeBeamDur")
@@ -115,11 +117,27 @@ const function on_event(name: string, t: unknown): ...unknown
 		const data = t :: Types.PetalEventData
 
 		if (StateConfig.petals or StateConfig.quest_petals) and FieldNames[data.ZoneName] then
-			local bucket = Fields[data.ZoneName] :: Types.FieldBucket
-			bucket.Petal[data.GoalPos] = {
-				End = clock() + data.Duration,
+			const bucket = Fields[data.ZoneName] :: Types.FieldBucket
+			const now = clock()
+			const dur = data.Duration or 2
+			const id = data.ID
+			const key: Types.PetalKey = if id ~= nil then id else data.GoalPos
+
+			bucket.Petal[key] = {
+				ID = id,
+				Pos = data.GoalPos,
+				Start = now,
+				Duration = dur,
+				End = now + dur,
 				Color = data.Color,
 			}
+
+			if id ~= nil then
+				PetalIdMap[id] = {
+					Bucket = bucket.Petal,
+					Key = key,
+				}
+			end
 
 			EnabledTasks.petals = true
 			CancelTask2("petals")
@@ -391,4 +409,19 @@ if func then
 	original = hookfunction(func, newcclosure(on_event))
 	Hooks[func] = true
 end
+
+const petal_collected = Events:FindFirstChild("PetalCollected")
+if petal_collected and petal_collected:IsA("RemoteEvent") then
+	Listeners.Add(
+		"petal_collected",
+		petal_collected.OnClientEvent:Connect(function(id: number)
+			const entry = PetalIdMap[id]
+			if entry then
+				PetalIdMap[id] = nil
+				entry.Bucket[entry.Key] = nil
+			end
+		end)
+	)
+end
+
 return nil

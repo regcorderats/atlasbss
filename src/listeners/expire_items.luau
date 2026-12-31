@@ -28,6 +28,7 @@ Tasks.Add("items", function()
 
 	const duped_id_map = Items.DupedIdMap
 	const tokens_id_map = Items.TokensIdMap
+	const petal_id_map = Items.PetalIdMap
 	const fields = Items.Field
 
 	const precise = Items.Precise
@@ -117,11 +118,14 @@ Tasks.Add("items", function()
 
 		for _, data in fields do
 			const petals = data.Petal
-			for pos, petal in petals do
+			for key, petal in petals do
 				const remaining = petal.End - now
 
 				if remaining <= 0 then
-					petals[pos] = nil
+					petals[key] = nil
+					if petal.ID ~= nil then
+						petal_id_map[petal.ID] = nil
+					end
 				else
 					nextwake = min(nextwake, remaining)
 				end
