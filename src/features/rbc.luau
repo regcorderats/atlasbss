@@ -1,0 +1,918 @@
+const Types = require("@s/types")
+const State = require("@s/state")
+const Listeners = require("@s/core/listeners")
+
+const Config = require("@s/core/config")
+const StateConfig = Config.State
+
+const Field = require("@s/movement/field")
+const FieldNames = Field.FieldNames
+const FieldAvailable = require("@s/features/field_available")
+const Movement = require("@s/movement")
+const Shops = require("@s/movement/shops")
+
+const Equipment = require("@s/features/equipment")
+const Toys = require("@s/features/toys")
+
+const Remotes = require("@s/remotes")
+const Events = Remotes.Events
+const WaitWhile = require("@s/services").WaitWhile
+
+const STARTER_FIELDS: { [string]: boolean } = {
+	["Sunflower Field"] = true,
+	["Dandelion Field"] = true,
+	["Mushroom Field"] = true,
+	["Blue Flower Field"] = true,
+}
+
+const COG_UPGRADES: { [string]: number } = {
+	Credit = 95,
+	RAM = 90,
+	Botnet = 85,
+	Crypto = 85,
+	beeBay = 80,
+	NFT = 80,
+	Monetize = 90,
+	Subscribe = 75,
+	["Virtual Pet"] = 70,
+}
+
+const UNIVERSAL_UPGRADES: { [string]: number } = {
+	["Multi-Core"] = 100,
+	Autocomplete = 98,
+	DDoS = 95,
+	["Stack Overflow"] = 92,
+	Overclock = 90,
+	Optimize = 88,
+	Corrupt = 86,
+	["Pseudo-RNG"] = 85,
+	Reboot = 82,
+	Bruteforce = 80,
+	F5 = 78,
+	Fission = 76,
+	Multithread = 74,
+	Synchronize = 72,
+	Network = 70,
+	Bandwidth = 68,
+	Expansion = 66,
+	Iterate = 62,
+	Homepage = 60,
+	Router = 58,
+	FOV = 56,
+	APM = 55,
+	Proxy = 54,
+	Codec = 52,
+	Saturate = 50,
+	Equalize = 48,
+	Sharpen = 45,
+	Defragment = 42,
+}
+
+const PRESET_UPGRADES: { [string]: { [string]: number } } = {
+	Red = {
+		["Overfit: Red"] = 86,
+		["SSD: Red"] = 84,
+		["Respec: Red"] = 82,
+		Furnace = 88,
+		Inject = 76,
+		Trojan = 74,
+		Malware = 72,
+		Demarcate = 70,
+		Commit = 64,
+		["Overfit: Blue"] = -50,
+		["SSD: Blue"] = -40,
+		["Respec: Blue"] = -50,
+		["Overfit: White"] = -30,
+		["Respec: White"] = -40,
+	},
+	Blue = {
+		["Overfit: Blue"] = 86,
+		["SSD: Blue"] = 84,
+		["Respec: Blue"] = 82,
+		["Blue Screen"] = 90,
+		Bluetooth = 85,
+		["Fluid Simulation"] = 82,
+		Torrent = 76,
+		["The Cloud"] = 74,
+		Dynamo = 70,
+		["Overfit: Red"] = -50,
+		["SSD: Red"] = -40,
+		["Respec: Red"] = -50,
+		["Overfit: White"] = -30,
+		["Respec: White"] = -40,
+	},
+	White = {
+		["Overfit: White"] = 86,
+		["SSD: White"] = 84,
+		["Respec: White"] = 82,
+		["White Noise"] = 88,
+		Demarcate = 84,
+		["Pop-Up"] = 76,
+		["Client-Side"] = 74,
+		["Overfit: Red"] = -40,
+		["Overfit: Blue"] = -40,
+		["Respec: Red"] = -50,
+		["Respec: Blue"] = -50,
+	},
+}
+
+const PRESET_BEES: { [string]: { [string]: number } } = {
+	Red = {
+		Digital = 100,
+		Precise = 95,
+		Spicy = 92,
+		Bear = 90,
+		Vector = 85,
+		Tabby = 84,
+		Fuzzy = 80,
+		Music = 78,
+		Baby = 74,
+		Festive = 72,
+		Gummy = 70,
+		Riley = 68,
+		Shy = 66,
+		Demon = 64,
+		Rage = 62,
+		Vicious = 60,
+		Carpenter = 58,
+		Photon = 56,
+		Crimson = 55,
+	},
+	Blue = {
+		Digital = 100,
+		Buoyant = 95,
+		Tadpole = 94,
+		Bear = 90,
+		Tabby = 86,
+		Fuzzy = 82,
+		Music = 80,
+		Baby = 76,
+		Diamond = 74,
+		Ninja = 72,
+		Cobalt = 70,
+		Bucko = 68,
+		Frosty = 66,
+		Bubble = 64,
+		Gummy = 62,
+		Vicious = 60,
+		Festive = 58,
+		Commander = 56,
+	},
+	White = {
+		Digital = 100,
+		Vector = 95,
+		Precise = 92,
+		Bear = 90,
+		Gummy = 88,
+		Tabby = 86,
+		Fuzzy = 82,
+		Carpenter = 80,
+		Music = 78,
+		Baby = 74,
+		Windy = 72,
+		Lion = 70,
+		Photon = 68,
+		Festive = 66,
+		Vicious = 60,
+		Commander = 58,
+	},
+}
+
+const RBC_MATERIAL_LIST: { { Name: string, EggKey: string, DefaultMinRound: number, Cooldown: number } } = {
+	{ Name = "Red Drive", EggKey = "RedDrive", DefaultMinRound = 15, Cooldown = 300 },
+	{ Name = "Blue Drive", EggKey = "BlueDrive", DefaultMinRound = 15, Cooldown = 300 },
+	{ Name = "White Drive", EggKey = "WhiteDrive", DefaultMinRound = 15, Cooldown = 300 },
+	{ Name = "Glitched Drive", EggKey = "GlitchedDrive", DefaultMinRound = 20, Cooldown = 300 },
+	{ Name = "Stinger", EggKey = "Stinger", DefaultMinRound = 5, Cooldown = 30 },
+	{ Name = "Enzymes", EggKey = "Enzymes", DefaultMinRound = 10, Cooldown = 600 },
+	{ Name = "Oil", EggKey = "Oil", DefaultMinRound = 10, Cooldown = 600 },
+	{ Name = "Glue", EggKey = "Glue", DefaultMinRound = 15, Cooldown = 600 },
+	{ Name = "Red Extract", EggKey = "RedExtract", DefaultMinRound = 15, Cooldown = 600 },
+	{ Name = "Blue Extract", EggKey = "BlueExtract", DefaultMinRound = 15, Cooldown = 600 },
+	{ Name = "Tropical Drink", EggKey = "TropicalDrink", DefaultMinRound = 15, Cooldown = 600 },
+	{ Name = "Purple Potion", EggKey = "PurplePotion", DefaultMinRound = 20, Cooldown = 900 },
+	{ Name = "Super Smoothie", EggKey = "SuperSmoothie", DefaultMinRound = 20, Cooldown = 1200 },
+	{ Name = "Cloud Vial", EggKey = "CloudVial", DefaultMinRound = 15, Cooldown = 180 },
+	{ Name = "Jelly Beans", EggKey = "JellyBeans", DefaultMinRound = 15, Cooldown = 30 },
+}
+
+const DRIVE_BUNDLES: { [string]: { Bundle: string, EggKey: string } } = {
+	Red = { Bundle = "Robo Bear Red Drive", EggKey = "RedDrive" },
+	Blue = { Bundle = "Robo Bear Blue Drive", EggKey = "BlueDrive" },
+	White = { Bundle = "Robo Bear White Drive", EggKey = "WhiteDrive" },
+	Glitched = { Bundle = "Robo Bear Glitched Drive", EggKey = "GlitchedDrive" },
+}
+
+local last_pass_buy = 0
+local prompt_busy = false
+local round_drives_used: { [string]: number } = {}
+local last_material_round = 0
+
+const function GetActiveChallenge(data: Types.ClientStatCache?): any?
+	const d = data or Remotes.Cache()
+	const rc = d.RoboChallenges
+	return if rc then rc.ActiveChallenge else nil
+end
+
+const function IsActive(data: Types.ClientStatCache?): boolean
+	return GetActiveChallenge(data) ~= nil
+end
+
+const function IsRoundRunning(data: Types.ClientStatCache?): boolean
+	const ch = GetActiveChallenge(data)
+	if not ch then
+		return false
+	end
+	const state = ch.RoundState
+	return state ~= nil and state ~= "Complete" and state ~= "Lost"
+end
+
+const function GetRound(data: Types.ClientStatCache?): number
+	const ch = GetActiveChallenge(data)
+	return if ch and type(ch.Round) == "number" then ch.Round else 0
+end
+
+const function GetUpgradeLevel(challenge: any, name: string): number
+	if not challenge or type(challenge.ActiveUpgrades) ~= "table" then
+		return 0
+	end
+	for _, entry in challenge.ActiveUpgrades do
+		if entry[1] == name then
+			return entry[2] or 0
+		end
+	end
+	return 0
+end
+
+const function HasDigitalBeeInHive(data: Types.ClientStatCache): boolean
+	const comb = data.Honeycomb
+	if type(comb) ~= "table" then
+		return false
+	end
+	for _, col in comb do
+		if type(col) == "table" then
+			for _, cell in col do
+				if type(cell) == "table" and cell.Type == "Digital" then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+const function IsDigitalBeeActive(data: Types.ClientStatCache, challenge: any): boolean
+	if not challenge or type(challenge.ActiveBees) ~= "table" then
+		return false
+	end
+	for col, rows in challenge.ActiveBees do
+		if type(rows) == "table" then
+			for row in rows do
+				const bee = Remotes.StatTools.GetBeeFile(data, col, row)
+				if bee and bee.Type == "Digital" then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+const function GetBestField(color: string): string?
+	local configured: string?
+	local list: { string }
+
+	if color == "Blue" then
+		configured, list = StateConfig.rbc_best_blue_field, Field.ListBlue()
+	elseif color == "Red" then
+		configured, list = StateConfig.rbc_best_red_field, Field.ListRed()
+	elseif color == "White" then
+		configured, list = StateConfig.rbc_best_white_field, Field.ListWhite()
+	else
+		return StateConfig.field
+	end
+
+	if configured and configured ~= "None" and FieldNames[configured] and FieldAvailable(configured) then
+		return configured
+	end
+
+	for i = #list, 1, -1 do
+		const f = list[i]
+		if FieldAvailable(f) then
+			return f
+		end
+	end
+
+	return StateConfig.field
+end
+
+const function get_quest_color(quest: any): (string?, boolean, boolean)
+	const tasks = quest and quest.Tasks
+	if type(tasks) ~= "table" then
+		return nil, false, false
+	end
+
+	local color_counts: { [string]: number } = { Red = 0, Blue = 0, White = 0 }
+	local has_convert = false
+	local all_starter = #tasks > 0
+
+	for _, t in tasks do
+		if t.Type == "Convert Pollen" then
+			has_convert = true
+			all_starter = false
+		else
+			if t.Zone then
+				if not STARTER_FIELDS[t.Zone] then
+					all_starter = false
+				end
+				const fc = Field.FieldColors[t.Zone]
+				if fc and color_counts[fc] ~= nil then
+					color_counts[fc] += 1
+				end
+			else
+				all_starter = false
+			end
+
+			if t.Color and color_counts[t.Color] ~= nil then
+				color_counts[t.Color] += 1
+			end
+		end
+	end
+
+	local best_color: string?
+	local best_count = 0
+	for c, n in color_counts do
+		if n > best_count then
+			best_color = c
+			best_count = n
+		end
+	end
+
+	return best_color, has_convert, all_starter
+end
+
+const function score_quest(quest: any, challenge: any): number
+	const preset = StateConfig.rbc_preset
+	const round = challenge.Round or 1
+	const reward = quest.Reward or 0
+	const color, has_convert, all_starter = get_quest_color(quest)
+
+	local score = reward * 2
+
+	if has_convert and not StateConfig.rbc_cog_convert then
+		score -= 200
+	end
+
+	if StateConfig.rbc_homepage and all_starter then
+		const hp_lvl = GetUpgradeLevel(challenge, "Homepage")
+		if hp_lvl >= StateConfig.rbc_homepage_min then
+			score += 120
+		end
+	end
+
+	if color == preset then
+		score += 80
+	elseif color ~= nil then
+		score -= 30
+	end
+
+	if StateConfig.rbc_highest_cog and round <= StateConfig.rbc_cog_max_round then
+		if not has_convert or StateConfig.rbc_cog_convert then
+			score += reward * 10
+		end
+	end
+
+	if type(quest.Tasks) == "table" then
+		for _, t in quest.Tasks do
+			if t.Zone == "Ant Field" then
+				score -= 100
+			elseif t.Zone and FieldNames[t.Zone] and not FieldAvailable(t.Zone) then
+				score -= 150
+			end
+		end
+	end
+
+	return score
+end
+
+const function ChooseQuest(quest_options: { any }, max_rerolls: number?): number | "reroll"
+	const data = Remotes.Cache()
+	const challenge = GetActiveChallenge(data)
+	if not challenge or #quest_options == 0 then
+		return 1
+	end
+
+	const round = challenge.Round or 1
+	const preset = StateConfig.rbc_preset
+	const can_reroll = StateConfig.rbc_reroll_quests
+		and round >= StateConfig.rbc_reroll_quests_min
+		and type(max_rerolls) == "number"
+		and (challenge.QuestRerolls or 0) < max_rerolls
+
+	if can_reroll then
+		local matches_preset = false
+		for _, q in quest_options do
+			const color, has_convert, all_starter = get_quest_color(q)
+			if
+				(color == preset or (StateConfig.rbc_homepage and all_starter))
+				and (not has_convert or StateConfig.rbc_cog_convert)
+			then
+				matches_preset = true
+				break
+			end
+		end
+
+		if not matches_preset then
+			return "reroll"
+		end
+	end
+
+	local best_idx = 1
+	local best_score = -math.huge
+
+	for i, q in quest_options do
+		const s = score_quest(q, challenge)
+		if s > best_score then
+			best_score = s
+			best_idx = i
+		end
+	end
+
+	return best_idx
+end
+
+const function score_bee(bee_file: any): number
+	if not bee_file then
+		return -100
+	end
+
+	const bee_type = bee_file.Type
+	const preset = StateConfig.rbc_preset
+	const preset_table = PRESET_BEES[preset] or PRESET_BEES.Red
+	const custom_prio = Config.Values.rbc_bee_priority
+
+	local score = preset_table[bee_type] or 30
+	if type(custom_prio) == "table" and custom_prio[bee_type] == true then
+		score += 60
+	end
+
+	if Remotes.BeeStats.HasTrait(bee_file, "Gifted") then
+		score += 5
+	end
+	score += (bee_file.Lvl or 1) * 0.2
+	if Remotes.BeeStats.GetBeequip(bee_file) then
+		score += 2
+	end
+
+	return score
+end
+
+const function ChooseBee(bee_options: { { number } }): number | "reroll"
+	const data = Remotes.Cache()
+	const challenge = GetActiveChallenge(data)
+	if not challenge or #bee_options == 0 then
+		return 1
+	end
+
+	local has_digital_opt = false
+	local best_idx = 1
+	local best_score = -math.huge
+
+	for i, coord in bee_options do
+		const bee = Remotes.StatTools.GetBeeFile(data, coord[1], coord[2])
+		if bee and bee.Type == "Digital" then
+			has_digital_opt = true
+		end
+
+		const s = score_bee(bee)
+		if s > best_score then
+			best_score = s
+			best_idx = i
+		end
+	end
+
+	if
+		not has_digital_opt
+		and StateConfig.rbc_reroll_bees
+		and (challenge.RoundBeeRerolls or 0) < StateConfig.rbc_reroll_bees_max
+		and HasDigitalBeeInHive(data)
+		and not IsDigitalBeeActive(data, challenge)
+	then
+		const cost = Remotes.RoboBearConstants.GetBeeRerollCost(challenge.RoundBeeRerolls or 0, challenge.Round or 1)
+		if (data.Eggs.Cog or 0) >= cost then
+			return "reroll"
+		end
+	end
+
+	return best_idx
+end
+
+const function score_upgrade(name: string, round: number): number
+	const custom_enabled = StateConfig.rbc_upgrades
+	const custom_map = Config.Values.rbc_custom_upgrades
+
+	if custom_enabled and type(custom_map) == "table" and next(custom_map) ~= nil then
+		if not custom_map[name] then
+			return -10
+		end
+	end
+
+	if StateConfig.rbc_cog_upgrades and round <= 15 and COG_UPGRADES[name] then
+		return COG_UPGRADES[name] + 25
+	end
+
+	const preset_map = PRESET_UPGRADES[StateConfig.rbc_preset]
+	if preset_map and preset_map[name] then
+		return preset_map[name]
+	end
+
+	return UNIVERSAL_UPGRADES[name] or 20
+end
+
+const function ProcessUpgrades(upgrade_options: { any })
+	const data = Remotes.Cache()
+	const challenge = GetActiveChallenge(data)
+	if not challenge then
+		return
+	end
+
+	const round = challenge.Round or 1
+	const cogs = data.Eggs.Cog or 0
+
+	local best_buy_idx: number?
+	local best_buy_score = 0
+	local best_lock_idx: number?
+	local best_lock_score = 75
+
+	for i, opt in upgrade_options do
+		if opt == "None" or type(opt) ~= "table" then
+			continue
+		end
+
+		const name = opt[1]
+		const cost = opt[2] or 999
+		const locked = opt[3] == true
+		const score = score_upgrade(name, round)
+
+		if score <= 0 then
+			continue
+		end
+
+		if cost <= cogs and score > best_buy_score then
+			best_buy_score = score
+			best_buy_idx = i
+		elseif cost > cogs and not locked and score >= best_lock_score then
+			best_lock_score = score
+			best_lock_idx = i
+		end
+	end
+
+	if best_buy_idx then
+		Remotes.Event.RoboBearUpgradeSelect(best_buy_idx)
+		return
+	end
+
+	if best_lock_idx then
+		Remotes.Event.RoboBearUpgradeLock(best_lock_idx, true)
+		task.wait(0.35)
+	end
+
+	if
+		StateConfig.rbc_reroll_upgrades
+		and (challenge.RoundUpgradeRerolls or 0) < StateConfig.rbc_reroll_upgrades_max
+	then
+		const reroll_cost = Remotes.RoboBearConstants.GetUpgradeRerollCost(challenge.RoundUpgradeRerolls or 0, round)
+		if cogs >= reroll_cost + 8 then
+			Remotes.Event.RoboBearReroll()
+			return
+		end
+	end
+
+	Remotes.Event.RoboBearRoundStart()
+end
+
+const function handle_cog_amulet()
+	if not StateConfig.amulet_cog_old and not StateConfig.amulet_cog then
+		return
+	end
+
+	task.wait(0.8)
+	const popup = Remotes.RewardsPopUp
+	if not popup then
+		return
+	end
+
+	-- Keep old Cog Amulet automatically if configured so RBC doesn't stall
+	const ok, upvalues = pcall(debug.getupvalues, popup.Show)
+	if not ok or type(upvalues) ~= "table" then
+		return
+	end
+
+	local pending: any = nil
+	local pending_idx: number? = nil
+	for idx, val in upvalues do
+		if type(val) == "table" and val.Category == "Amulet" and type(val.Type) == "string" then
+			pending = val
+			pending_idx = idx
+			break
+		end
+	end
+
+	if not pending then
+		return
+	end
+
+	if string.find(pending.Type, "Cog", 1, true) then
+		const group = Remotes.Amulets.GetGroup(pending.Type)
+		if group then
+			Remotes.Event.ClientRejectAmulet(group, pending.Type)
+			if pending_idx then
+				pcall(debug.setupvalue, popup.Show, pending_idx, nil)
+			end
+			pcall(popup.Close)
+		end
+	end
+end
+
+const function SetPromptListeners(enabled: boolean)
+	if not enabled then
+		Listeners.Disconnect("rbc_quest_sel")
+		Listeners.Disconnect("rbc_bee_sel")
+		Listeners.Disconnect("rbc_upg_sel")
+		Listeners.Disconnect("rbc_end")
+		return
+	end
+
+	if Listeners.Get("rbc_quest_sel") then
+		return
+	end
+
+	Listeners.Add(
+		"rbc_quest_sel",
+		Events.RoboBearQuestSelect.OnClientEvent:Connect(function(options, max_rerolls)
+			if not StateConfig.rbc_enabled or not State.Active or prompt_busy then
+				return
+			end
+			prompt_busy = true
+			task.spawn(function()
+				task.wait(0.55)
+				const ok, choice = pcall(ChooseQuest, options, max_rerolls)
+				prompt_busy = false
+				if not ok or not StateConfig.rbc_enabled then
+					return
+				end
+
+				if choice == "reroll" then
+					Remotes.Event.RoboBearReroll()
+				elseif type(choice) == "number" then
+					Remotes.Event.RoboBearQuestSelect(choice)
+				end
+			end)
+		end)
+	)
+
+	Listeners.Add(
+		"rbc_bee_sel",
+		Events.RoboBearBeeSelect.OnClientEvent:Connect(function(options)
+			if not StateConfig.rbc_enabled or not State.Active or prompt_busy then
+				return
+			end
+			prompt_busy = true
+			task.spawn(function()
+				task.wait(0.55)
+				const ok, choice = pcall(ChooseBee, options)
+				prompt_busy = false
+				if not ok or not StateConfig.rbc_enabled then
+					return
+				end
+
+				if choice == "reroll" then
+					Remotes.Event.RoboBearReroll()
+				elseif type(choice) == "number" then
+					Remotes.Event.RoboBearBeeSelect(choice)
+				end
+			end)
+		end)
+	)
+
+	Listeners.Add(
+		"rbc_upg_sel",
+		Events.RoboBearUpgradeSelect.OnClientEvent:Connect(function(options)
+			if not StateConfig.rbc_enabled or not State.Active or prompt_busy then
+				return
+			end
+			prompt_busy = true
+			task.spawn(function()
+				task.wait(0.55)
+				pcall(ProcessUpgrades, options)
+				prompt_busy = false
+			end)
+		end)
+	)
+
+	Listeners.Add(
+		"rbc_end",
+		Events.RoboBearChallengeEnd.OnClientEvent:Connect(function()
+			if not StateConfig.rbc_enabled or not State.Active then
+				return
+			end
+			task.spawn(function()
+				task.wait(0.8)
+				Remotes.Event.RoboBearClaimRewards()
+				handle_cog_amulet()
+			end)
+		end)
+	)
+end
+
+const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): boolean
+	const wanted = StateConfig.rbc_buy_drives
+	if not next(wanted) then
+		return true
+	end
+
+	const to_buy: { { Color: string, Bundle: string } } = {}
+	const ItemPackages = Remotes.ItemPackages
+
+	for color, enabled in wanted do
+		const info = if enabled then DRIVE_BUNDLES[color] else nil
+		if not info or (data.Eggs[info.EggKey] or 0) >= 5 then
+			continue
+		end
+
+		const pack = { Category = "Bundle", Type = info.Bundle, Amount = 1 }
+		if not ItemPackages.CanPurchase(pack, data) then
+			continue
+		end
+
+		const cost = ItemPackages.GetCost(pack, data)
+		if type(cost) == "table" then
+			local afford = true
+			for _, item in cost do
+				if not ItemPackages.PlayerHas(item, data) then
+					afford = false
+					break
+				end
+			end
+			if afford then
+				table.insert(to_buy, { Color = color, Bundle = info.Bundle })
+			end
+		end
+	end
+
+	if #to_buy == 0 then
+		return true
+	end
+
+	const console = assert(State.Console)
+	console.Status(true, "Buying RBC Drives")
+
+	if not Movement.Move(Shops.DigitalBeeShop, "Digital Bee Shop", nil, true) then
+		return false
+	end
+
+	for _, entry in to_buy do
+		if context.Cancelled then
+			return false
+		end
+
+		console.Log(`Buying {entry.Color} Drive`)
+		Remotes.Event.ItemPackageEvent("Purchase", {
+			Category = "Bundle",
+			Type = entry.Bundle,
+			Amount = 1,
+		})
+
+		WaitWhile(function()
+			return not context.Cancelled
+		end, 0.5)
+	end
+
+	return not context.Cancelled
+end
+
+const function BuyRoboPass(context: Types.Context, data: Types.ClientStatCache): boolean
+	if not StateConfig.rbc_buy_pass or (data.Eggs.RoboPass or 0) > 0 then
+		return true
+	end
+
+	const cd_seconds = StateConfig.rbc_pass_cooldown * 60
+	if cd_seconds > 0 and last_pass_buy > 0 and os.clock() - last_pass_buy < cd_seconds then
+		return false
+	end
+
+	const toy = workspace.Toys:FindFirstChild("Robo Pass Dispenser")
+	const platform = if toy then toy:FindFirstChild("Platform") else nil
+	if not toy or not platform or not platform:IsA("BasePart") then
+		return false
+	end
+
+	const cost_val = toy:FindFirstChild("CostAmount")
+	const cost = if cost_val and cost_val:IsA("NumberValue") then cost_val.Value else 50
+	if (data.Eggs.Ticket or 0) < cost then
+		return false
+	end
+
+	const ok = Toys.DoToy("Robo Pass Dispenser", { Instance = toy, Position = platform.Position })
+	if ok and not context.Cancelled then
+		last_pass_buy = os.clock()
+		return true
+	end
+	return false
+end
+
+const function EquipGear(round: number, color: string): boolean
+	const char = State.Character
+
+	if StateConfig.rbc_mask and round >= StateConfig.rbc_mask_min_round then
+		const mask = if color == "Blue"
+			then StateConfig.rbc_blue_mask
+			elseif color == "Red" then StateConfig.rbc_red_mask
+			else StateConfig.rbc_white_mask
+
+		if mask and not char:FindFirstChild(mask) then
+			if not Equipment.Equip(mask) then
+				return false
+			end
+		end
+	end
+
+	if StateConfig.rbc_tool and round >= StateConfig.rbc_tool_min_round then
+		const tool = if color == "Blue"
+			then StateConfig.rbc_blue_tool
+			elseif color == "Red" then StateConfig.rbc_red_tool
+			else StateConfig.rbc_white_tool
+
+		const equipped = Remotes.Cache().EquippedCollector
+		if tool and equipped ~= tool then
+			if not Equipment.Equip(tool) then
+				return false
+			end
+		end
+	end
+
+	return true
+end
+
+const function RunMaterials(data: Types.ClientStatCache, round: number)
+	if not StateConfig.rbc_materials then
+		return
+	end
+
+	if round ~= last_material_round then
+		table.clear(round_drives_used)
+		last_material_round = round
+	end
+
+	const times = data.PlayerActiveTimes
+	const now = workspace:GetServerTimeNow()
+	const console = assert(State.Console)
+
+	for _, mat in RBC_MATERIAL_LIST do
+		const prefix = "rbc_mat_" .. string.lower(mat.EggKey)
+		if Config.Values[prefix] ~= true then
+			continue
+		end
+
+		const min_r = Config.Values[prefix .. "_round"]
+		const min_round = if type(min_r) == "number" then min_r else mat.DefaultMinRound
+		if round < min_round then
+			continue
+		end
+
+		if (data.Eggs[mat.EggKey] or 0) <= 0 then
+			continue
+		end
+
+		const is_drive = string.find(mat.Name, "Drive", 1, true) ~= nil
+		if is_drive then
+			if round_drives_used[mat.Name] == round then
+				continue
+			end
+			round_drives_used[mat.Name] = round
+		else
+			const last = times[mat.Name]
+			if last and now - last < mat.Cooldown then
+				continue
+			end
+		end
+
+		console.Log("RBC using material:", mat.Name)
+		Remotes.Event.PlayerActivesCommand({ Name = mat.Name :: any })
+		times[mat.Name] = now
+	end
+end
+
+return {
+	MaterialList = RBC_MATERIAL_LIST,
+	GetActiveChallenge = GetActiveChallenge,
+	IsActive = IsActive,
+	IsRoundRunning = IsRoundRunning,
+	GetRound = GetRound,
+	GetBestField = GetBestField,
+	SetPromptListeners = SetPromptListeners,
+	BuyDrives = BuyDrives,
+	BuyRoboPass = BuyRoboPass,
+	EquipGear = EquipGear,
+	RunMaterials = RunMaterials,
+}
