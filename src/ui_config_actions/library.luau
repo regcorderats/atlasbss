@@ -40,6 +40,10 @@ return function(library: Types.UI)
 		Modals.FarmPriorities(library)
 	end)
 
+	OnChange("convert_priorities_open", function()
+		Modals.ConvertPriorities(library)
+	end)
+
 	OnChange("blooms_open", function()
 		Modals.Blooms(library)
 	end)

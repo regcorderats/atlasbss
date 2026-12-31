@@ -1,6 +1,8 @@
 const Types = require("@s/types")
 const Manager = require("@s/core/manager")
-const StateConfig = require("@s/core/config").State
+const Config = require("@s/core/config")
+const StateConfig = Config.State
+const ConvertPriorities = require("@s/utils/convert_priorities")
 
 const Remotes = require("@s/remotes")
 const Cache = Remotes.Cache
@@ -90,49 +92,60 @@ const function should_convert_balloon_with_bag(): boolean
 	return bar ~= nil and bar:IsA("Frame") and bar.Size.Y.Scale > 0.8
 end
 
-const function try_field_converter(
+local priority_order = ConvertPriorities.Parse(StateConfig.convert_priorities)
+
+Config.Subscribe("convert_priorities", function(value)
+	if type(value) == "string" then
+		priority_order = ConvertPriorities.Parse(value)
+	end
+end)
+
+const function try_snowflake(
 	cache: Types.ClientStatCache,
 	times: Types.CacheNumberMap,
 	bag_percentage: number,
 	now: number,
-	root: BasePart
+	in_field: boolean
 ): boolean
-	const field = State.FieldName
-	if not field or Remotes.GetBuffInfo("Festive Blessing") then
+	if
+		not StateConfig.convert_honey
+		or not StateConfig.convert_snowflake
+		or bag_percentage < StateConfig.convert_snowflake_at
+		or (cache.Eggs.Snowflake or 0) <= 0
+		or (times["Snowflake"] and now - times["Snowflake"] <= 3)
+		or Remotes.GetBuffInfo("Cool Breeze")
+		or (StateConfig.convert_field and not in_field)
+	then
 		return false
 	end
 
-	const eggs = cache.Eggs
+	Remotes.Event.PlayerActivesCommand({ Name = "Snowflake" })
+	times["Snowflake"] = now
+	return true
+end
 
-	const snowflake = StateConfig.convert_snowflake
-		and bag_percentage >= StateConfig.convert_snowflake_at
-		and (eggs.Snowflake or 0) > 0
-		and (not times["Snowflake"] or now - times["Snowflake"] > 3)
-		and not Remotes.GetBuffInfo("Cool Breeze")
-
-	const coconut = StateConfig.convert_coconut_stand
-		and StateConfig.convert_coconut_use
-		and bag_percentage >= StateConfig.convert_coconut_use_at
-		and (eggs.Coconut or 0) > 0
-		and (not times["Coconut"] or now - times["Coconut"] > 10)
-
-	if not (snowflake or coconut) or FindField(root.Position) ~= field then
+const function try_coconut(
+	cache: Types.ClientStatCache,
+	times: Types.CacheNumberMap,
+	bag_percentage: number,
+	now: number,
+	in_field: boolean
+): boolean
+	if
+		not StateConfig.convert_honey
+		or not StateConfig.convert_coconut_stand
+		or not StateConfig.convert_coconut_use
+		or bag_percentage < StateConfig.convert_coconut_use_at
+		or (cache.Eggs.Coconut or 0) <= 0
+		or (times["Coconut"] and now - times["Coconut"] <= 10)
+		or not in_field
+	then
 		return false
 	end
 
-	if snowflake then
-		Remotes.Event.PlayerActivesCommand({ Name = "Snowflake" })
-		times["Snowflake"] = now
-		return true
-	end
-
-	if coconut then
-		Remotes.Event.PlayerActivesCommand({ Name = "Coconut" })
-		times["Coconut"] = now
-		return true
-	end
-
-	return false
+	Remotes.Event.PlayerActivesCommand({ Name = "Coconut" })
+	times["Coconut"] = now
+	return true
 end
 
 const function prepare_balloon(instant: boolean?, character: Model, times: Types.CacheNumberMap?): "balloon" | "restart"
@@ -171,50 +184,15 @@ const function should_convert(
 	if times then
 		const micro = times["Micro-Converter"]
 		const coconut = times["Coconut"]
+		const snowflake = times["Snowflake"]
 
-		if micro and now - micro < 5 or coconut and now - coconut < 10 then
+		if micro and now - micro < 5 or coconut and now - coconut < 4 or snowflake and now - snowflake < 2 then
 			return nil
 		end
 	end
 
 	const character = State.Character
 	const root = State.Root
-
-	if
-		StateConfig.convert_honey
-		and cache
-		and times
-		and try_field_converter(cache, times, bag_percentage, now, root)
-	then
-		return nil
-	end
-
-	if
-		instant
-		and (
-			StateConfig.pop_star and (Remotes.GetBuffInfo("Pop Star Aura") or Remotes.GetBuffInfo("Tidal Surge"))
-			or StateConfig.scorching and Remotes.GetBuffInfo("Scorching Star Aura")
-			or StateConfig.gummy_star and Remotes.GetBuffInfo("Gummy Star Aura")
-			or Remotes.GetBuffInfo("Festive Blessing")
-		)
-	then
-		return nil
-	end
-
-	if
-		cache
-		and not rbc
-		and not converting
-		and StateConfig.convert_honey
-		and StateConfig.convert_instant
-		and bag_percentage >= StateConfig.convert_honey_at
-	then
-		const result = InstantConvert.Run(cache, now)
-		if result then
-			return if result == "restart" then "restart" else nil
-		end
-	end
-
 	const balloon = if StateConfig.convert_balloon then Cache().HiveBalloon else nil
 
 	if converting and bag_percentage > 0 and (StateConfig.convert_hive or rbc or balloon ~= nil) then
@@ -232,30 +210,87 @@ const function should_convert(
 		end
 	end
 
-	if StateConfig.convert_wait and (not lastfull or os.clock() - lastfull < StateConfig.convert_wait_time) then
-		return nil
-	end
-
-	if
-		(balloon or StateConfig.convert_hive)
-		and bag_percentage >= StateConfig.convert_hive_at
+	const festive = Remotes.GetBuffInfo("Festive Blessing") ~= nil
+	const ssa_active = instant == true
 		and (
-			not StateConfig.convert_field
-			or lastfull == 0
-			or State.FieldName and FindField(root.Position) == State.FieldName
-			or (root.Position - Shops.MasterRoomShop).Magnitude < 20
+			StateConfig.pop_star and (Remotes.GetBuffInfo("Pop Star Aura") or Remotes.GetBuffInfo("Tidal Surge"))
+			or StateConfig.scorching and Remotes.GetBuffInfo("Scorching Star Aura")
+			or StateConfig.gummy_star and Remotes.GetBuffInfo("Gummy Star Aura")
+			or festive
 		)
-	then
-		if balloon and should_convert_balloon_with_bag() then
-			return prepare_balloon(instant, character, times)
-		end
 
-		if StateConfig.convert_hive and not Remotes.GetBuffInfo("Festive Blessing") then
-			if instant and StateConfig.convert_reset then
-				reset()
+	const field = State.FieldName
+	const in_field = field ~= nil and FindField(root.Position) == field
+	const can_instant = cache ~= nil
+		and not rbc
+		and not converting
+		and not ssa_active
+		and StateConfig.convert_honey
+		and StateConfig.convert_instant
+		and bag_percentage >= StateConfig.convert_honey_at
+
+	for _, method in priority_order do
+		if method == "snowflake" then
+			if cache and times and not festive and try_snowflake(cache, times, bag_percentage, now, in_field) then
+				return nil
+			end
+		elseif method == "coconut" then
+			if cache and times and not festive and try_coconut(cache, times, bag_percentage, now, in_field) then
+				return nil
+			end
+		elseif method == "honey_wreath" then
+			if can_instant and cache and InstantConvert.TryHoneyWreath(cache) then
+				return "restart"
+			end
+		elseif method == "micro_converter" then
+			if can_instant and cache and InstantConvert.TryMicroConverter(cache, now) then
+				return nil
+			end
+		elseif method == "ticket_converters" then
+			if can_instant and cache and InstantConvert.TryTicketConverters(cache) then
+				return "restart"
+			end
+		elseif method == "hive" then
+			if ssa_active then
+				continue
 			end
 
-			return "honey"
+			const full_since = lastfull
+			if
+				StateConfig.convert_wait
+				and (not full_since or os.clock() - full_since < StateConfig.convert_wait_time)
+			then
+				continue
+			end
+
+			if
+				(balloon or StateConfig.convert_hive)
+				and bag_percentage >= StateConfig.convert_hive_at
+				and (
+					not StateConfig.convert_field
+					or lastfull == 0
+					or in_field
+					or (root.Position - Shops.MasterRoomShop).Magnitude < 20
+				)
+			then
+				if balloon and should_convert_balloon_with_bag() then
+					return prepare_balloon(instant, character, times)
+				end
+
+				if StateConfig.convert_hive and not festive then
+					if instant and StateConfig.convert_reset then
+						reset()
+					elseif
+						instant
+						and StateConfig.convert_instant
+						and StateConfig.convert_allowed_instants.Whirligig
+					then
+						whirligig(times or Cache().PlayerActiveTimes)
+					end
+
+					return "honey"
+				end
+			end
 		end
 	end
 

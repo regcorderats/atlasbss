@@ -194,6 +194,7 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 			}, nil, { Multiple = true, Width = 250, Indent = true, ShowIf = { Id = "convert_instant" } }),
 
 			UI.Switch("Convert Only When In Field", "convert_field", false),
+			UI.Button("Convert Priorities", "convert_priorities_open"),
 		}, { Enabled = true }),
 
 		UI.Folder("Hive Convert", {

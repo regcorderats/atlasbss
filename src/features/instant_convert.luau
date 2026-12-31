@@ -79,40 +79,78 @@ const function use_toy(name: string, toy: Toys.Toy)
 	end
 end
 
-const function Run(cache: Types.ClientStatCache, now: number): ("used" | "restart")?
+const function TryHoneyWreath(cache: Types.ClientStatCache): boolean
 	const allowed = StateConfig.convert_allowed_instants
-	const can_use_toys = not Context.Passive
-	const eggs = cache.Eggs
+	if not allowed["Honey Wreath"] or Context.Passive then
+		return false
+	end
 
 	const wreath = find_toy("Honey Wreath")
-	if allowed["Honey Wreath"] and can_use_toys and wreath and is_ready("Honey Wreath", wreath, cache) then
+	if wreath and is_ready("Honey Wreath", wreath, cache) then
 		use_toy("Honey Wreath", wreath)
+		return true
+	end
+
+	return false
+end
+
+const function TryMicroConverter(cache: Types.ClientStatCache, now: number): boolean
+	const allowed = StateConfig.convert_allowed_instants
+	if not allowed["Micro Converter"] then
+		return false
+	end
+
+	if StateConfig.convert_field and not in_field() then
+		return false
+	end
+
+	if (cache.Eggs["Micro-Converter"] or 0) > 0 then
+		Remotes.Event.PlayerActivesCommand({ Name = "Micro-Converter" })
+		cache.PlayerActiveTimes["Micro-Converter"] = now
+		return true
+	end
+
+	return false
+end
+
+const function TryTicketConverters(cache: Types.ClientStatCache): boolean
+	const allowed = StateConfig.convert_allowed_instants
+	if not allowed["Ticket Converters"] or Context.Passive or (cache.Eggs.Ticket or 0) <= 0 then
+		return false
+	end
+
+	local best_name: string?
+	local best_toy: Toys.Toy?
+	local best_distance = math.huge
+
+	for _, name in { "Instant Converter", "Instant Converter B", "Instant Converter C" } do
+		const toy = find_toy(name)
+		const distance = if toy then (State.Root.Position - toy.Position).Magnitude else math.huge
+
+		if toy and distance < best_distance and is_ready(name, toy, cache) then
+			best_name, best_toy, best_distance = name, toy, distance
+		end
+	end
+
+	if best_name and best_toy then
+		use_toy(best_name, best_toy)
+		return true
+	end
+
+	return false
+end
+
+const function Run(cache: Types.ClientStatCache, now: number): ("used" | "restart")?
+	if TryHoneyWreath(cache) then
 		return "restart"
 	end
 
-	if allowed["Micro Converter"] and (eggs["Micro-Converter"] or 0) > 0 and in_field() then
-		Remotes.Event.PlayerActivesCommand({ Name = "Micro-Converter" })
-		cache.PlayerActiveTimes["Micro-Converter"] = now
+	if TryMicroConverter(cache, now) then
 		return "used"
 	end
 
-	if allowed["Ticket Converters"] and can_use_toys and (eggs.Ticket or 0) > 0 then
-		local best_name, best_toy
-		local best_distance = math.huge
-
-		for _, name in { "Instant Converter", "Instant Converter B", "Instant Converter C" } do
-			const toy = find_toy(name)
-			const distance = if toy then (State.Root.Position - toy.Position).Magnitude else math.huge
-
-			if toy and distance < best_distance and is_ready(name, toy, cache) then
-				best_name, best_toy, best_distance = name, toy, distance
-			end
-		end
-
-		if best_name and best_toy then
-			use_toy(best_name, best_toy)
-			return "restart"
-		end
+	if TryTicketConverters(cache) then
+		return "restart"
 	end
 
 	return nil
@@ -120,5 +158,8 @@ end
 
 return {
 	Run = Run,
+	TryHoneyWreath = TryHoneyWreath,
+	TryMicroConverter = TryMicroConverter,
+	TryTicketConverters = TryTicketConverters,
 	GetBagPercentage = GetBagPercentage,
 }
