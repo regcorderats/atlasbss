@@ -65,6 +65,7 @@ for i, material in List do
 		UseAfterInterval = prefix .. "_after_interval",
 
 		StarSaw = prefix .. "_star_saw",
+		StarSawSSA = prefix .. "_star_saw_ssa",
 		Pop = prefix .. "_pop",
 		Scorch = prefix .. "_scorch",
 		Gummy = prefix .. "_gummy",
@@ -133,9 +134,15 @@ const function Run(
 			const interval_seconds = interval * material.Seconds
 			use = if StateConfig[material.UseAfterInterval] then elapsed >= interval_seconds else nil
 
-			-- stylua: ignore
+			-- stylua: ignore start
 			const star_saw = name == "Stinger" and has_star_saw
 				and StateConfig[material.StarSaw] == true
+			const star_saw_ssa = star_saw and StateConfig[material.StarSawSSA] == true
+			-- stylua: ignore end
+
+			if not use and star_saw and not star_saw_ssa and elapsed >= 10 then
+				use = true
+			end
 
 			const when_pop = StateConfig[material.Pop] == true
 			const when_scorch = StateConfig[material.Scorch] == true
@@ -143,8 +150,8 @@ const function Run(
 
 			if
 				not use
-				and elapsed >= (if star_saw then 10 else interval_seconds)
-				and (star_saw or when_pop or when_scorch or when_gummy)
+				and elapsed >= (if star_saw_ssa then 10 else interval_seconds)
+				and (star_saw_ssa or when_pop or when_scorch or when_gummy)
 			then
 				if pop == nil then
 					pop = GetBuffInfo("Pop Star Aura") ~= nil
@@ -152,7 +159,7 @@ const function Run(
 					gummy = GetBuffInfo("Gummy Star Aura") ~= nil
 				end
 
-				if star_saw then
+				if star_saw_ssa then
 					use = pop or scorch or gummy
 				elseif (when_pop and pop) or (when_scorch and scorch) or (when_gummy and gummy) then
 					use = not has_item_buff(name)

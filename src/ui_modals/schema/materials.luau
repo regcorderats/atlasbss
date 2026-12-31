@@ -24,10 +24,15 @@ for _, material in Materials.List do
 	}
 
 	if name == "Stinger" then
-		-- stylua: ignore
+		-- stylua: ignore start
 		table.insert(controls, UI.Switch("Auto Star Saw", prefix .. "_star_saw", false, {
-			Tooltip = "Uses stingers when you have Star Saw and another SSA passive active.",
+			Tooltip = "Uses stingers every 10s when you have Star Saw.",
 		}))
+		table.insert(controls, UI.Switch("Only During SSA Passive", prefix .. "_star_saw_ssa", false, {
+			Indent = true,
+			Tooltip = "Only triggers Auto Star Saw while Pop, Scorching, or Gummy Star is active.",
+		}))
+		-- stylua: ignore end
 	else
 		for _, passive in passives do
 			table.insert(controls, UI.Switch("Use When " .. passive.Name, `{prefix}_{passive.Suffix}`, false))
