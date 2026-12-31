@@ -65,7 +65,7 @@ Manager.Add("flower", function(context)
 		const range_sq = if range then range * range else math.huge
 
 		const origin = if range then context.Origin or start_pos else start_pos
-		const skip_overlap = context.NoFarm or not StateConfig.balloons and not StateConfig.marks
+		const skip_overlap = context.NoFarm or context.SkipOverlap or not StateConfig.balloons and not StateConfig.marks
 		const half_x, half_z = x / 2, z / 2
 
 		for _ = 1, ATTEMPTS do

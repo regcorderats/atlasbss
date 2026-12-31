@@ -38,7 +38,7 @@ Manager.Add("precise", function(context)
 	end
 
 	local convert = StateConfig.convert_precise_stand
-		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
+		and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
 
 	if data.Action == "Purple" then
 		const field_pos = State.FieldPosition
@@ -67,7 +67,7 @@ Manager.Add("precise", function(context)
 			end
 
 			convert = StateConfig.convert_precise_stand
-				and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
+				and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
 
 			Collected[id] = true
 

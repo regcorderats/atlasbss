@@ -38,6 +38,7 @@ export type TaskSkipCondition =
 	| "SkipMats"
 	| "SkipAvoidMobs"
 	| "SkipStatus"
+	| "SkipOverlap"
 	| "ComboField"
 	| "Passive"
 	| "Avoid"

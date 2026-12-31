@@ -1,5 +1,13 @@
 const Types = require("@s/types")
+const Manager = require("@s/core/manager")
+const State = require("@s/state")
 const StateConfig = require("@s/core/config").State
+const GetBuffTile = require("@s/remotes").GetBuffTile
+
+const Services = require("@s/services")
+const CoreStats = Services.LocalPlayer.CoreStats
+const Capacity = CoreStats.Capacity
+const Pollen = CoreStats.Pollen
 
 const FindField = require("@s/movement/field").Find
 const BearMorphIcons = require("@s/utils/constants/bear_morph")
@@ -73,6 +81,7 @@ const function on_event(name: string, t: unknown): ...unknown
 			local bucket2: { [number]: any }?
 			local value: any = pos
 			local item_key: string? = nil
+			local buff_name: string? = nil
 
 			if icon == HONEY or icon == TREAT then
 				bucket1 = field_bucket.TreatToken
@@ -88,7 +97,7 @@ const function on_event(name: string, t: unknown): ...unknown
 			elseif icon_to_morph[icon] then
 				bucket1 = field_bucket.PriorityToken
 			else
-				const buff_name = buff_tokens[icon]
+				buff_name = buff_tokens[icon]
 				local token_name = token_names[icon]
 
 				if token_name and (StateConfig.priority_tokens[token_name] or TaskPrioTokens[token_name]) then
@@ -115,7 +124,25 @@ const function on_event(name: string, t: unknown): ...unknown
 				Bucket1 = bucket1,
 				Bucket2 = bucket2,
 				ItemKey = item_key,
+				BuffName = buff_name,
 			}
+
+			if buff_name == "Precision" and field == State.FieldName then
+				const tile = GetBuffTile("Precision")
+				const server_now = workspace:GetServerTimeNow()
+				const combo = if tile then (tile.Combo or 0) else 0
+				const time_left = if tile then math.max(0, tile.TimerDur - (server_now - tile.TimerStart)) else 0
+				const bag_pct = Pollen.Value / math.max(1, Capacity.Value) * 100
+
+				if
+					StateConfig.precise and (combo < 10 or time_left <= 18)
+					or StateConfig.convert_precise_stand
+						and bag_pct > 90
+						and bag_pct >= StateConfig.convert_precise_stand_at
+				then
+					Manager.CancelTask2("precise_maintain")
+				end
+			end
 		end
 
 		if not StateConfig.hide_tokens or StateConfig.hide_honey_tokens and icon ~= HONEY then

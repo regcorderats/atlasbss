@@ -24,7 +24,7 @@ const function get_token(
 	local id, nearest
 
 	-- stylua: ignore
-	const skip_overlap = context.NoFarm or context.Avoid
+	const skip_overlap = context.NoFarm or context.SkipOverlap or context.Avoid
 		or not StateConfig.balloons and not StateConfig.marks
 
 	const loot_wl = context.LootWhitelist

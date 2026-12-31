@@ -10,7 +10,10 @@ const RunService = require("@s/services").RunService
 const Quests = require("@s/features/quests")
 const Puffshrooms = require("@s/features/puffshrooms")
 
-const SetField = require("@s/movement/field").Set
+const Field = require("@s/movement/field")
+const SetField = Field.Set
+const FindField = Field.Find
+const FarmParticle = require("@s/movement").FarmParticle
 const Farm = require("@s/tasks").Farm
 
 const Items = require("@s/listeners/state").Items
@@ -36,8 +39,20 @@ const function is_better(a: Types.Puffshroom, b: Types.Puffshroom): boolean
 		return prio_a
 	end
 
+	const cur_field = FindField(State.Root.Position) or State.FieldName
+	const same_a = cur_field ~= nil and a.Field == cur_field
+	const same_b = cur_field ~= nil and b.Field == cur_field
+
 	if StateConfig.puffs_high_lvl_priority and a.Level ~= b.Level then
+		-- Finish same-field puffshrooms unless another field is at least 2 levels higher
+		if same_a ~= same_b and math.abs(a.Level - b.Level) < 2 then
+			return same_a
+		end
 		return a.Level > b.Level
+	end
+
+	if same_a ~= same_b then
+		return same_a
 	end
 
 	return get_distance(a.Pos) < get_distance(b.Pos)
@@ -59,13 +74,24 @@ end
 
 const function get_spore_field(): string?
 	local field: string?
+	local best_rank = -1
 	local nearestd: number?
+	const cur_field = FindField(State.Root.Position) or State.FieldName
 
 	for pos, data in Spores do
+		if not Puffshrooms.IsFieldAllowed(data.Field) then
+			continue
+		end
+
+		const rank = if Puffshrooms.IsPriorityField(data.Field)
+			then 2
+			elseif cur_field and data.Field == cur_field then 1
+			else 0
 		const distance = get_distance(pos)
 
-		if (not nearestd or distance < nearestd) and Puffshrooms.IsFieldAllowed(data.Field) then
+		if rank > best_rank or (rank == best_rank and (not nearestd or distance < nearestd)) then
 			field = data.Field
+			best_rank = rank
 			nearestd = distance
 		end
 	end
@@ -152,6 +178,7 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 
 	const options: Types.Context = {
 		OneSprinkler = true,
+		SkipOverlap = true,
 		Origin = data.Pos,
 		Range = 25,
 		PuffLootPriority = if StateConfig.puffs_loot and StateConfig.puffs_loot_filter
@@ -160,6 +187,13 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 	}
 
 	while instance.Parent and not Context.Cancelled and RunService.Heartbeat:Wait() do
+		if FindField(State.Root.Position) == data.Field and get_distance(data.Pos) > 400 then
+			FarmParticle(data.Pos, 12)
+			if Context.Cancelled or not instance.Parent then
+				break
+			end
+		end
+
 		Farm(options)
 	end
 

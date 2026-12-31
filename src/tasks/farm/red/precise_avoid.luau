@@ -74,7 +74,6 @@ end
 Manager.Add("precise_avoid", function(context)
 	if not next(Bucket) then
 		Manager.EnabledTasks.precise_avoid = nil
-		Manager.EnabledTasks.precise_maintain = nil
 		Manager.EnabledTasks.precise = nil
 		return false
 	end
