@@ -26,12 +26,17 @@ Manager.Add("precise", function(context)
 	if not data then
 		return true
 	end
+	context.Precise = nil
+
+	local id: number? = data.ID
+	local nearest: Vector3? = data.Pos
+	const first_target = if id then Bucket[id] else nil
+	if not id or not nearest or not first_target or first_target.Touched or Collected[id] then
+		return true
+	end
 
 	local convert = StateConfig.convert_precise_stand
 		and Pollen.Value / Capacity.Value * 100 >= StateConfig.convert_precise_stand_at
-
-	local id = data.ID
-	local nearest = data.Pos
 
 	if data.Action == "Purple" then
 		const field_pos = State.FieldPosition
@@ -132,8 +137,8 @@ Manager.Add("precise", function(context)
 				id = id2
 			end
 		end
-	elseif not FarmParticle(nearest, 3, Bucket, id, nil, true) then
-		return true
+	elseif FarmParticle(nearest, 3, Bucket, id, nil, true) then
+		return false
 	end
 
 	return true

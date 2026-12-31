@@ -35,6 +35,8 @@ const PreciseGroup = Items.PreciseGroup
 const Fields = Items.Field
 const server_time = workspace.ServerTime
 const clock = os.clock
+const beam_dur_obj = require("@s/services").ReplicatedStorage.Config:FindFirstChild("TargetPracticeBeamDur")
+const BEAM_DUR = if beam_dur_obj and beam_dur_obj:IsA("NumberValue") then beam_dur_obj.Value else 4.5
 
 const Events = require("@s/remotes").Events
 const func = getconnections(Events.LocalFX.OnClientEvent)[1].Function
@@ -264,7 +266,7 @@ const function on_event(name: string, t: unknown): ...unknown
 					Precise[id] = {
 						Field = field,
 						Position = pos,
-						End = clock() + 2.5,
+						End = clock() + (data.Dur or math.max(2.5, BEAM_DUR - 0.3)),
 						Mark = data.Mark,
 					}
 

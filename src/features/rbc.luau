@@ -26,15 +26,25 @@ const STARTER_FIELDS: { [string]: boolean } = {
 }
 
 const COG_UPGRADES: { [string]: number } = {
-	Credit = 95,
-	RAM = 90,
-	Botnet = 85,
-	Crypto = 85,
-	beeBay = 80,
-	NFT = 80,
-	Monetize = 90,
-	Subscribe = 75,
-	["Virtual Pet"] = 70,
+	DDoS = 100,
+	["Stack Overflow"] = 98,
+	Crypto = 95,
+	RAM = 92,
+	Credit = 90,
+	NFT = 85,
+	Botnet = 80,
+	Subscribe = 78,
+	beeBay = 78,
+	Fission = 75,
+}
+
+const NEGATIVE_COG_UPGRADES: { [string]: boolean } = {
+	GPU = true,
+	Multithread = true,
+	["White Noise"] = true,
+	Furnace = true,
+	["Pop-Up"] = true,
+	F5 = true,
 }
 
 const UNIVERSAL_UPGRADES: { [string]: number } = {
@@ -507,18 +517,42 @@ const function ChooseBee(bee_options: { { number } }): number | "reroll"
 	return best_idx
 end
 
-const function score_upgrade(name: string, round: number): number
-	const custom_enabled = StateConfig.rbc_upgrades
-	const custom_map = Config.Values.rbc_custom_upgrades
-
-	if custom_enabled and type(custom_map) == "table" and next(custom_map) ~= nil then
-		if not custom_map[name] then
-			return -10
+const function has_drive_buy_goal(data: Types.ClientStatCache): boolean
+	for color, enabled in StateConfig.rbc_buy_drives do
+		if enabled then
+			const info = DRIVE_BUNDLES[color]
+			if info and (data.Eggs[info.EggKey] or 0) < 5 then
+				return true
+			end
 		end
 	end
+	return false
+end
 
-	if StateConfig.rbc_cog_upgrades and round <= 15 and COG_UPGRADES[name] then
+const function score_upgrade(name: string, round: number, saving_for_drives: boolean): number
+	const custom_enabled = StateConfig.rbc_upgrades
+	const custom_map = Config.Values.rbc_custom_upgrades
+	const is_cog_upg = StateConfig.rbc_cog_upgrades and COG_UPGRADES[name] ~= nil
+
+	if is_cog_upg and round <= 15 then
 		return COG_UPGRADES[name] + 25
+	end
+
+	if custom_enabled then
+		if type(custom_map) == "table" and custom_map[name] then
+			const preset_map = PRESET_UPGRADES[StateConfig.rbc_preset]
+			return (if preset_map then preset_map[name] else nil) or UNIVERSAL_UPGRADES[name] or 60
+		end
+		return -10
+	end
+
+	-- When saving Cogs for Drives and Buy Custom Upgrades is OFF, only buy Cog upgrades
+	if saving_for_drives then
+		return -10
+	end
+
+	if StateConfig.rbc_cog_upgrades and round <= 12 and NEGATIVE_COG_UPGRADES[name] then
+		return -10
 	end
 
 	const preset_map = PRESET_UPGRADES[StateConfig.rbc_preset]
@@ -526,7 +560,7 @@ const function score_upgrade(name: string, round: number): number
 		return preset_map[name]
 	end
 
-	return UNIVERSAL_UPGRADES[name] or 20
+	return UNIVERSAL_UPGRADES[name] or -10
 end
 
 const function ProcessUpgrades(upgrade_options: { any })
@@ -538,6 +572,7 @@ const function ProcessUpgrades(upgrade_options: { any })
 
 	const round = challenge.Round or 1
 	const cogs = data.Eggs.Cog or 0
+	const saving_for_drives = has_drive_buy_goal(data)
 
 	local best_buy_idx: number?
 	local best_buy_score = 0
@@ -552,7 +587,7 @@ const function ProcessUpgrades(upgrade_options: { any })
 		const name = opt[1]
 		const cost = opt[2] or 999
 		const locked = opt[3] == true
-		const score = score_upgrade(name, round)
+		const score = score_upgrade(name, round, saving_for_drives)
 
 		if score <= 0 then
 			continue
@@ -734,17 +769,18 @@ const function SetPromptListeners(enabled: boolean)
 	)
 end
 
-const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): boolean
-	const wanted = StateConfig.rbc_buy_drives
-	if not next(wanted) then
-		return true
-	end
+const DRIVE_BUY_ORDER = { "Glitched", "Red", "Blue", "White" }
 
-	const to_buy: { { Color: string, Bundle: string } } = {}
+const function find_affordable_drive(data: Types.ClientStatCache): { Color: string, Bundle: string, EggKey: string }?
+	const wanted = StateConfig.rbc_buy_drives
 	const ItemPackages = Remotes.ItemPackages
 
-	for color, enabled in wanted do
-		const info = if enabled then DRIVE_BUNDLES[color] else nil
+	for _, color in DRIVE_BUY_ORDER do
+		if not wanted[color] then
+			continue
+		end
+
+		const info = DRIVE_BUNDLES[color]
 		if not info or (data.Eggs[info.EggKey] or 0) >= 5 then
 			continue
 		end
@@ -764,12 +800,20 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 				end
 			end
 			if afford then
-				table.insert(to_buy, { Color = color, Bundle = info.Bundle })
+				return { Color = color, Bundle = info.Bundle, EggKey = info.EggKey }
 			end
 		end
 	end
 
-	if #to_buy == 0 then
+	return nil
+end
+
+const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): boolean
+	if not next(StateConfig.rbc_buy_drives) then
+		return true
+	end
+
+	if not find_affordable_drive(data) then
 		return true
 	end
 
@@ -780,11 +824,18 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 		return false
 	end
 
-	for _, entry in to_buy do
+	for _ = 1, 20 do
 		if context.Cancelled then
 			return false
 		end
 
+		const live = Remotes.Cache()
+		const entry = find_affordable_drive(live)
+		if not entry then
+			break
+		end
+
+		const before = live.Eggs[entry.EggKey] or 0
 		console.Log(`Buying {entry.Color} Drive`)
 		Remotes.Event.ItemPackageEvent("Purchase", {
 			Category = "Bundle",
@@ -793,8 +844,12 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 		})
 
 		WaitWhile(function()
-			return not context.Cancelled
-		end, 0.5)
+			return not context.Cancelled and (Remotes.Cache().Eggs[entry.EggKey] or 0) == before
+		end, 2)
+
+		if (Remotes.Cache().Eggs[entry.EggKey] or 0) == before then
+			break
+		end
 	end
 
 	return not context.Cancelled

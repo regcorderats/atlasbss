@@ -94,6 +94,7 @@ export type TargetEventData = {
 	read Pos: Vector3,
 	read ID: number,
 	read FEID: number,
+	read Dur: number?,
 	read Mark: boolean?,
 }
 

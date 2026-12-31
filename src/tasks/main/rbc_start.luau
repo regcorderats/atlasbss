@@ -42,6 +42,10 @@ Manager.Add("rbc_start", function(context)
 		return true
 	end
 
+	if not RBC.BuyDrives(context, data) then
+		return false
+	end
+
 	if (data.Eggs.RoboPass or 0) <= 0 then
 		if not RBC.BuyRoboPass(context, data) then
 			next_wake = os.clock() + 30
