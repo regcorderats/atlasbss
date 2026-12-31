@@ -135,7 +135,7 @@ const function on_event(name: string, t: unknown): ...unknown
 				const bag_pct = Pollen.Value / math.max(1, Capacity.Value) * 100
 
 				if
-					StateConfig.precise and (combo < 10 or time_left <= 18)
+					StateConfig.precise and (combo < 10 or time_left <= StateConfig.precise_refresh_sec)
 					or StateConfig.convert_precise_stand
 						and bag_pct > 90
 						and bag_pct >= StateConfig.convert_precise_stand_at

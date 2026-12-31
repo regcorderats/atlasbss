@@ -130,6 +130,11 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 
 			UI.Switch("Farm Fires", "flames", false),
 			UI.Switch("Farm Precise", "precise", true),
+			UI.Slider("Refresh 10x Precision At (seconds)", "precise_refresh_sec", 5, 55, 25, {
+				Indent = true,
+				ShowIf = { Id = "precise" },
+				Tooltip = "When at 10x Precision, prioritize Target Practice and 3/3 targets once remaining duration drops to this many seconds (max 60s).",
+			}),
 
 			UI.Switch("Farm Precise Mark", "precise_mark", true, {
 				Indent = true,

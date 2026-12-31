@@ -105,7 +105,7 @@ Manager.Add("precise_avoid", function(context)
 	end
 
 	const scorching_active = StateConfig.scorching and GetBuffInfo("Scorching Star Aura") ~= nil
-	const need_precision = prec_combo < 10 or prec_rem <= 18
+	const need_precision = prec_combo < 10 or prec_rem <= StateConfig.precise_refresh_sec
 	const need_red_boost = red_combo < 10 or red_rem <= 8
 	const need_focus = focus_combo < 10 or focus_rem <= 8
 

@@ -18,7 +18,6 @@ const Capacity = CoreStats.Capacity
 const Pollen = CoreStats.Pollen
 
 const URGENT_CONVERT_BAG_PCT = 90
-const MAINTAIN_REFRESH_SEC = 18
 
 const function is_top_priority(): boolean
 	const tile = GetBuffTile("Precision")
@@ -27,7 +26,7 @@ const function is_top_priority(): boolean
 	const time_left = if tile then math.max(0, tile.TimerDur - (now - tile.TimerStart)) else 0
 
 	-- 1. Building to 10x Precision or refreshing before it drops
-	if StateConfig.precise and (combo < 10 or time_left <= MAINTAIN_REFRESH_SEC) then
+	if StateConfig.precise and (combo < 10 or time_left <= StateConfig.precise_refresh_sec) then
 		return true
 	end
 

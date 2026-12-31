@@ -9,7 +9,9 @@ const CheckRange = require("@s/tasks/farm/utils/check_range")
 const Hit = require("@s/tasks/farm/utils/hit")
 
 const StateConfig = require("@s/core/config").State
-const GetBuffInfo = require("@s/remotes").GetBuffInfo
+const Remotes = require("@s/remotes")
+const GetBuffInfo = Remotes.GetBuffInfo
+const GetBuffTile = Remotes.GetBuffTile
 const FarmParticle = require("@s/movement").FarmParticle
 
 const RANGE = 15
@@ -29,9 +31,13 @@ Manager.Add("xflame", function(context)
 		return true
 	end
 
-	-- Maintain precision if <20s left
-	const started, combo = GetBuffInfo("Precision")
-	const maintain = started and StateConfig.precise and combo == 10 and workspace:GetServerTimeNow() - started > 40
+	-- Maintain precision when below 10x or remaining duration <= configured refresh threshold
+	const prec_tile = GetBuffTile("Precision")
+	const prec_combo = if prec_tile then (prec_tile.Combo or 0) else 0
+	const prec_rem = if prec_tile
+		then math.max(0, prec_tile.TimerDur - (workspace:GetServerTimeNow() - prec_tile.TimerStart))
+		else 0
+	const maintain = StateConfig.precise and (prec_combo < 10 or prec_rem <= StateConfig.precise_refresh_sec)
 
 	if maintain then
 		-- Farm Precise Targets
@@ -41,7 +47,6 @@ Manager.Add("xflame", function(context)
 
 			if not next(bucket) then
 				Manager.EnabledTasks.precise_avoid = nil
-				Manager.EnabledTasks.precise_maintain = nil
 				Manager.EnabledTasks.precise = nil
 			else
 				const speed = State.Humanoid.WalkSpeed

@@ -244,7 +244,7 @@ Manager.Add("prio_token", function(context)
 			const combo = if tile then (tile.Combo or 0) else 0
 			const max_stacks = BUFF_MAX_STACKS[data.Name]
 			const needs_stack = max_stacks ~= nil and combo < max_stacks
-			const refresh_window = if data.Name == "Precision" then 15 else 6
+			const refresh_window = if data.Name == "Precision" then StateConfig.precise_refresh_sec else 6
 
 			local useful_at_max = false
 			if data.Name == "Precision" and not needs_stack and time_left > refresh_window then
