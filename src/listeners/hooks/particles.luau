@@ -140,7 +140,6 @@ const function on_event(name: string, t: unknown): ...unknown
 			end
 
 			EnabledTasks.petals = true
-			CancelTask2("petals")
 		end
 
 		if is_hidden("Petals") then

@@ -12,11 +12,23 @@ const Hit = require("@s/tasks/farm/utils/hit")
 
 -- Catch geometry & timing derived from PluckedPetal/init.luau:
 -- 0..15% rises to GoalPos + 25 studs; 15..100% descends linearly from +25 to -2 studs.
+-- Player hitbox (~5-6 studs tall) only contacts the petal during the final ~22-28% of its fall.
 const CATCH_RADIUS = 3.5
 const CATCH_RADIUS_SQ = CATCH_RADIUS * CATCH_RADIUS
 const TRANSIT_RADIUS = 5
-const LEAD_TIME = 1.0
+const LEAD_TIME = 0.25
+const MAX_HOLD_WAIT = 0.45
 const ARRIVE_MARGIN = 0.08
+const NEAR_PETAL_DIST = 20
+const BLOOM_CLUSTER_MIN = 3
+
+-- Rare sparkling petals from BSS PetalTypes.luau (Sparkles = true)
+const RARE_SPARKLE_COLORS: { read [string]: boolean? } = {
+	scarlet = true,
+	violet = true,
+	merigold = true,
+	periwinkle = true,
+}
 
 type PetalTarget = {
 	Key: Types.PetalKey,
@@ -24,6 +36,7 @@ type PetalTarget = {
 	CatchStart: number,
 	End: number,
 	Weight: number,
+	IsRare: boolean,
 	DistFromStart: number,
 }
 
@@ -103,10 +116,11 @@ const function catch_petal(
 		end
 	end
 
-	-- Hold position cleanly on GoalPos until server fires PetalCollected (removing bucket[key]) or petal expires
+	-- Brief hold on GoalPos only when the petal is already descending into head height
 	while not context.Cancelled and not context.Cancelled2 do
 		const current = bucket[key]
-		if not current or os.clock() >= current.End then
+		const now = os.clock()
+		if not current or now >= current.End or target.CatchStart - now > MAX_HOLD_WAIT then
 			break
 		end
 
@@ -128,6 +142,11 @@ end
 Manager.Add("petals", function(context)
 	const quest = QuestTasks.Petals
 	if not StateConfig.petals and not quest then
+		return true
+	end
+
+	-- Skip distracting 8s petals during timed RBC rounds (unless doing a Petal quest)
+	if not quest and State.Task1 and State.Task1.Name == "rbc" then
 		return true
 	end
 
@@ -176,14 +195,15 @@ Manager.Add("petals", function(context)
 
 			const raw_prio = if color then StateConfig[`petals_{color}_prio`] else nil
 			const weight = if enabled and type(raw_prio) == "number" then math.max(1, raw_prio) else 1
-			const catch_window = math.clamp(data.Duration * 0.35, 0.5, 1.4)
+			const catch_window = math.clamp(data.Duration * 0.22, 0.3, 0.55)
 
 			targets[#targets + 1] = {
 				Key = key,
 				Pos = pos,
-				CatchStart = math.max(data.Start + data.Duration * 0.15, data.End - catch_window),
+				CatchStart = math.max(data.Start + data.Duration * 0.72, data.End - catch_window),
 				End = data.End,
 				Weight = weight,
+				IsRare = color ~= nil and RARE_SPARKLE_COLORS[color] == true,
 				DistFromStart = horiz_dist(start_pos, pos),
 			}
 		end
@@ -222,7 +242,7 @@ Manager.Add("petals", function(context)
 		for i = total, 1, -1 do
 			const t = targets[i]
 			const pos = t.Pos
-			const est_leave = math.min(t.End, math.max(now, t.CatchStart) + 0.18)
+			const est_leave = math.min(t.End, math.max(now, t.CatchStart) + 0.14)
 
 			local chain_score = t.Weight
 			local chain_count = 1
@@ -289,8 +309,20 @@ Manager.Add("petals", function(context)
 			break
 		end
 
-		-- If the first target in our optimal chain is still high in the air (> LEAD_TIME before descending),
-		-- defer briefly so we can grab nearby tokens instead of standing idle under the sky.
+		-- Don't run far across the field for 1 lone low-priority common 8s petal;
+		-- commit when it's a Bloom cluster (>= 3 petals or 2+ chain), nearby (<= 20 studs),
+		-- high-priority/rare sparkling petal, or an active Petal quest.
+		if not quest then
+			const is_bloom_wave = total >= BLOOM_CLUSTER_MIN or best_count >= 2
+			const is_nearby = best_target.DistFromStart <= NEAR_PETAL_DIST
+			const is_high_value = best_target.Weight > 1 or best_target.IsRare
+			if not (is_bloom_wave or is_nearby or is_high_value) then
+				return true
+			end
+		end
+
+		-- Pass-through timing: only walk over once we'll arrive right as the petal reaches
+		-- head height (<= 0.25s hold), otherwise yield immediately to collect nearby tokens.
 		const travel_to_best = math.max(0, best_target.DistFromStart - CATCH_RADIUS) / speed
 		if now + travel_to_best < best_target.CatchStart - LEAD_TIME then
 			return true
