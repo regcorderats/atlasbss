@@ -31,10 +31,16 @@ if token_ev and token_ev:IsA("RemoteEvent") then
 	Listeners.Add("tracker_tokens", token_ev.OnClientEvent:Connect(Tracker.OnAbilityTokenEvent))
 end
 
--- Hook LocalFX (FX-triggered Hive Combos like Flames/Bubbles/Precise Shot/Triangulate/Petals)
+-- Hook LocalFX (FX-triggered Hive Combos like Pentamarks Triangulate -> Shooting Star)
 const fx_ev = Events:FindFirstChild("LocalFX")
 if fx_ev and fx_ev:IsA("RemoteEvent") then
 	Listeners.Add("tracker_fx", fx_ev.OnClientEvent:Connect(Tracker.OnLocalFX))
+end
+
+-- Hook StationEvent (read-only live Mark positions for exact Pentamarks triangle-mark detection)
+const station_ev = Events:FindFirstChild("StationEvent")
+if station_ev and station_ev:IsA("RemoteEvent") then
+	Listeners.Add("tracker_stations", station_ev.OnClientEvent:Connect(Tracker.OnStationEvent))
 end
 
 -- Hook ReceiveAlert (Explicit combo alert notifications)

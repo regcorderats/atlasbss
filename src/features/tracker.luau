@@ -103,6 +103,15 @@ pcall(function()
 end)
 
 -- Generic tags that should NOT override a more specific source/effect tag
+const SUMMONED_TAGS: { [string]: boolean } = {
+	["Summoned Common Bee"] = true,
+	["Summoned Rare Bee"] = true,
+	["Summoned Epic Bee"] = true,
+	["Summoned Legendary Bee"] = true,
+	["Summoned Mythic Bee"] = true,
+	["Summoned Event Bee"] = true,
+}
+
 const GENERIC_TAGS: { [string]: boolean } = {
 	Bee = true,
 	["Gifted Bee"] = true,
@@ -210,6 +219,25 @@ local last_hive_scan = 0
 const last_collectible_totals: { [string]: number } = {}
 local collectibles_initialized = false
 
+-- Exact Pentamarks detector state (live marks + local Triangulate + Star Shower guard)
+type TrackedMark = {
+	Pos: Vector3,
+	Radius: number,
+}
+type TrackedTriangulate = {
+	Start: number,
+	End: number,
+	RootPos: Vector3,
+	Part1: BasePart,
+	EntityID: number?,
+	MarksCaught: number,
+	Credited: boolean,
+}
+
+const tracked_marks: { [number]: TrackedMark } = {}
+const recent_triangulates: { TrackedTriangulate } = {}
+local star_shower_until = 0
+
 const function get_elapsed(): number
 	const now = os.clock()
 	const extra_pause = if pause_started then now - pause_started else 0
@@ -278,79 +306,12 @@ const function get_or_create_entry(key: string, kind: "Bee" | "Source"): HoneyEn
 end
 
 -- =============================================================================
--- HIVE COMBO AUTO-CLASSIFICATION & SIGNAL DISPATCH
+-- HIVE COMBO CLASSIFICATION & EXACT TRIGGER DETECTORS
 -- =============================================================================
-
-type ConditionPattern = {
-	Pattern: string,
-	Signals: { string },
-	Label: string,
-}
-
-const CONDITION_PATTERNS: { ConditionPattern } = {
-	{ Pattern = "inspire", Signals = { "buff:Inspire" }, Label = "On Inspire" },
-	{ Pattern = "token link", Signals = { "token:Token Link" }, Label = "On Token Link" },
-	{ Pattern = "beamstorm", Signals = { "token:Beamstorm" }, Label = "On Beamstorm" },
-	{ Pattern = "scratch", Signals = { "token:Scratch" }, Label = "On Scratch" },
-	{ Pattern = "precise mark", Signals = { "buff:Precise Mark" }, Label = "On Precise Mark" },
-	{ Pattern = "honey mark", Signals = { "buff:Honey Mark" }, Label = "On Honey Mark" },
-	{ Pattern = "pollen mark", Signals = { "buff:Pollen Mark" }, Label = "On Pollen Mark" },
-	{ Pattern = "festive mark", Signals = { "buff:Festive Mark" }, Label = "On Festive Mark" },
-	{ Pattern = "mark", Signals = { "token:Mark" }, Label = "On Mark" },
-	{
-		Pattern = "target practice",
-		Signals = { "fx:Precise Shot", "token:Target Practice" },
-		Label = "On Target Practice",
-	},
-	{ Pattern = "super%-?crit", Signals = { "pollen:SuperCrit" }, Label = "On Super-Crit" },
-	{ Pattern = "crit", Signals = { "pollen:Crit" }, Label = "On Crit" },
-	{ Pattern = "red boost", Signals = { "buff:Red Boost" }, Label = "On Red Boost" },
-	{ Pattern = "blue boost", Signals = { "buff:Blue Boost" }, Label = "On Blue Boost" },
-	{ Pattern = "white boost", Signals = { "buff:White Boost" }, Label = "On White Boost" },
-	{ Pattern = "boost token", Signals = { "token:Boost" }, Label = "On Boost Token" },
-	{ Pattern = "flame", Signals = { "fx:LocalFlames", "buff:Flame Heat" }, Label = "On Flame" },
-	{ Pattern = "bubble", Signals = { "fx:Bubble", "buff:Bubble Bloat" }, Label = "On Bubble" },
-	{ Pattern = "bomb", Signals = { "token:Bomb", "buff:Bomb Combo" }, Label = "On Bomb" },
-	{ Pattern = "focus", Signals = { "buff:Focus" }, Label = "On Focus" },
-	{ Pattern = "haste", Signals = { "buff:Haste" }, Label = "On Haste" },
-	{ Pattern = "melody", Signals = { "buff:Melody" }, Label = "On Melody" },
-	{ Pattern = "baby love", Signals = { "buff:Baby Love" }, Label = "On Baby Love" },
-	{ Pattern = "rage", Signals = { "buff:Rage" }, Label = "On Rage" },
-	{ Pattern = "triangulate", Signals = { "fx:Triangulate", "token:Triangulate" }, Label = "On Triangulate" },
-	{ Pattern = "fuzz", Signals = { "token:Fuzz Bombs" }, Label = "On Fuzz Bombs" },
-	{ Pattern = "balloon", Signals = { "buff:Blue Balloon", "token:Blue Balloon" }, Label = "On Balloon" },
-	{ Pattern = "tornado", Signals = { "token:Tornado" }, Label = "On Tornado" },
-	{ Pattern = "cloud", Signals = { "buff:Cloud Boost", "token:Rain Call" }, Label = "On Cloud" },
-	{ Pattern = "glitch", Signals = { "token:Glitch", "buff:Field Corruption" }, Label = "On Glitch" },
-	{ Pattern = "corrupt", Signals = { "buff:Field Corruption", "token:Glitch" }, Label = "On Corruption" },
-	{ Pattern = "duped", Signals = { "pollen:Duped Ability" }, Label = "On Duped Ability" },
-	{ Pattern = "lob", Signals = { "pollen:Lob" }, Label = "On Lob" },
-	{ Pattern = "goo", Signals = { "pollen:Goo" }, Label = "On Goo" },
-	{ Pattern = "petal", Signals = { "fx:PluckedPetal" }, Label = "On Petal" },
-	{ Pattern = "coconut", Signals = { "fx:FallingCoconut" }, Label = "On Coconut" },
-	{ Pattern = "convert", Signals = { "honey:Conversion" }, Label = "On Convert" },
-	{ Pattern = "ability token", Signals = { "token:Ability" }, Label = "On Ability Token" },
-}
-
-const CONDITIONAL_PHRASES = {
-	"when ",
-	"every ",
-	"chance",
-	"upon ",
-	"after ",
-	"trigger",
-	"proc",
-	"whenever",
-	"while ",
-	"grant.*buff",
-	"each time",
-	"hitting",
-	"collecting",
-	"activating",
-	"summoning",
-	"spawning",
-	"using ",
-}
+-- Only combos with an actual distinct trigger mechanic (e.g. Pentamarks: 5+ Marks
+-- in Triangulate -> Shooting Star) are counted as triggered combos. Static /
+-- buff-scaling combos (Mythic Trio, Red Faction, Walk On The Wild Side, etc.)
+-- remain "Always Active" instead of fake-counting token/buff events.
 
 const function describe_hive_combo(def: any): string
 	const parts: { string } = {}
@@ -375,81 +336,23 @@ end
 
 const function classify_hive_combo(name: string, def: any): (boolean, string, { [string]: boolean }, string)
 	const desc = describe_hive_combo(def)
+	const low_name = string.lower(name)
 	const low = string.lower(`{name}\n{desc}`)
 
-	local has_trigger_word = false
-	for _, phrase in CONDITIONAL_PHRASES do
-		if string.find(low, phrase) then
-			has_trigger_word = true
-			break
-		end
+	const signals: { [string]: boolean } = {
+		[`alert:{low_name}`] = true,
+	}
+
+	-- Exact mechanic detector: Pentamarks (5+ Marks inside Triangulate -> Shooting Star)
+	if
+		string.find(low_name, "pentamark", 1, true)
+		or (string.find(low, "shooting star", 1, true) and string.find(low, "triangulate", 1, true))
+	then
+		signals["combo:Pentamarks"] = true
+		return true, "5+ Marks -> Shooting Star", signals, desc
 	end
 
-	const signals: { [string]: boolean } = {}
-	const labels: { string } = {}
-
-	-- Also check if BSS links this combo to a Buff modifier via HiveCombos.GetBuffStatLines
-	if type(def.HiveBonus) == "table" then
-		for _, bonus in def.HiveBonus do
-			if type(bonus) == "table" and bonus.Buff then
-				has_trigger_word = true
-				if type(bonus.Buff) == "string" then
-					signals[`buff:{bonus.Buff}`] = true
-					table.insert(labels, `On {bonus.Buff}`)
-				elseif type(bonus.Buff) == "table" then
-					for _, bname in bonus.Buff do
-						if type(bname) == "string" then
-							signals[`buff:{bname}`] = true
-							table.insert(labels, `On {bname}`)
-						end
-					end
-				end
-			end
-		end
-	end
-
-	if has_trigger_word then
-		for _, pat in CONDITION_PATTERNS do
-			if string.find(low, pat.Pattern) then
-				for _, sig in pat.Signals do
-					signals[sig] = true
-				end
-				if not table.find(labels, pat.Label) then
-					table.insert(labels, pat.Label)
-				end
-				if #labels >= 2 then
-					break
-				end
-			end
-		end
-	end
-
-	-- Even if Display didn't use English trigger verbs, check the 5 explicit server HiveComboEffects hooks
-	if next(signals) == nil then
-		if string.find(low, "token link", 1, true) then
-			signals["token:Token Link"] = true
-			table.insert(labels, "On Token Link")
-		elseif string.find(low, "beamstorm", 1, true) then
-			signals["token:Beamstorm"] = true
-			table.insert(labels, "On Beamstorm")
-		elseif string.find(low, "scratch", 1, true) then
-			signals["token:Scratch"] = true
-			table.insert(labels, "On Scratch")
-		elseif string.find(low, "inspire", 1, true) then
-			signals["buff:Inspire"] = true
-			table.insert(labels, "On Inspire")
-		elseif string.find(low, "mark", 1, true) and has_trigger_word then
-			signals["token:Mark"] = true
-			table.insert(labels, "On Mark")
-		end
-	end
-
-	-- Always listen for an explicit alert naming this combo
-	signals[`alert:{string.lower(name)}`] = true
-
-	const is_cond = #labels > 0
-	const cond_label = if is_cond then table.concat(labels, " / ") else "Always Active"
-	return is_cond, cond_label, signals, desc
+	return false, "Always Active", signals, desc
 end
 
 const function rebuild_signal_index()
@@ -506,11 +409,16 @@ const function SyncHiveCombos(force: boolean?)
 					else Color3.fromRGB(255, 221, 51)
 
 				local is_cond = false
-				local cond_label = "Loading..."
+				local cond_label = "Always Active"
 				local signals: { [string]: boolean } = { [`alert:{string.lower(name)}`] = true }
 				local desc = ""
 				if resolved then
 					is_cond, cond_label, signals, desc = classify_hive_combo(name, resolved)
+				elseif string.find(string.lower(name), "pentamark", 1, true) then
+					-- Recognise Pentamarks immediately even before HiveComboKnown finishes syncing defs
+					is_cond = true
+					cond_label = "5+ Marks -> Shooting Star"
+					signals["combo:Pentamarks"] = true
 				end
 
 				const existing = active_hive_combos[name]
@@ -658,6 +566,9 @@ const function OnPassiveEvent(passives: { [string]: any })
 						p.Triggers += 1
 						p.LastTriggered = now
 					end
+					if name == "Star Shower" then
+						star_shower_until = now + 18
+					end
 					FireSignal(`passive:{name}`, 1)
 				end
 			end
@@ -678,6 +589,7 @@ const function identify_pollen_owner(pack: { [any]: any }): (string, "Bee" | "So
 	local fallback_tag: string? = nil
 	local has_duped = false
 	local has_lob = false
+	local has_summoned = false
 
 	const function inspect_tag(t: unknown)
 		if type(t) ~= "string" or t == "" then
@@ -687,6 +599,9 @@ const function identify_pollen_owner(pack: { [any]: any }): (string, "Bee" | "So
 			has_duped = true
 		elseif t == "Lob" then
 			has_lob = true
+		elseif SUMMONED_TAGS[t] then
+			has_summoned = true
+			return
 		end
 
 		const bee = VALID_BEE_TAG[t]
@@ -717,6 +632,15 @@ const function identify_pollen_owner(pack: { [any]: any }): (string, "Bee" | "So
 	end
 
 	if bee_found then
+		if has_summoned then
+			scan_hive_bees()
+			-- Spicy Bee's Inferno summons 2 temporary Fire Bees tagged ["Fire Bee", "Summoned Epic Bee"].
+			-- Attribute those back to Spicy Bee instead of inflating Fire Bee (x1)!
+			if bee_found == "Fire" and (bee_counts.Spicy or 0) > 0 then
+				return "Spicy", "Bee", has_duped, has_lob
+			end
+			return `Summoned {bee_found} Bee`, "Source", has_duped, has_lob
+		end
 		return bee_found, "Bee", has_duped, has_lob
 	end
 
@@ -970,10 +894,212 @@ const function OnAbilityTokenEvent(totals_map: unknown)
 	end
 end
 
-const function OnLocalFX(fx_name: unknown)
+const function point_dist_seg_sq(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number
+	const abx, abz = bx - ax, bz - az
+	const apx, apz = px - ax, pz - az
+	const len_sq = abx * abx + abz * abz
+	if len_sq <= 1e-6 then
+		return apx * apx + apz * apz
+	end
+	const t = math.clamp((apx * abx + apz * abz) / len_sq, 0, 1)
+	const cx, cz = ax + abx * t, az + abz * t
+	const dx, dz = px - cx, pz - cz
+	return dx * dx + dz * dz
+end
+
+const function point_in_triangle_2d(
+	px: number,
+	pz: number,
+	ax: number,
+	az: number,
+	bx: number,
+	bz: number,
+	cx: number,
+	cz: number
+): boolean
+	const d1 = (px - bx) * (az - bz) - (ax - bx) * (pz - bz)
+	const d2 = (px - cx) * (bz - cz) - (bx - cx) * (pz - cz)
+	const d3 = (px - ax) * (cz - az) - (cx - ax) * (pz - az)
+	const has_neg = d1 < 0 or d2 < 0 or d3 < 0
+	const has_pos = d1 > 0 or d2 > 0 or d3 > 0
+	return not (has_neg and has_pos)
+end
+
+const function circle_hits_triangle_2d(
+	px: number,
+	pz: number,
+	radius: number,
+	ax: number,
+	az: number,
+	bx: number,
+	bz: number,
+	cx: number,
+	cz: number
+): boolean
+	if point_in_triangle_2d(px, pz, ax, az, bx, bz, cx, cz) then
+		return true
+	end
+	const r_sq = radius * radius
+	return point_dist_seg_sq(px, pz, ax, az, bx, bz) <= r_sq
+		or point_dist_seg_sq(px, pz, bx, bz, cx, cz) <= r_sq
+		or point_dist_seg_sq(px, pz, cx, cz, ax, az) <= r_sq
+end
+
+const function count_marks_for_tri(tri: TrackedTriangulate): number
+	const a = tri.RootPos
+	const p1 = tri.Part1
+	if not p1 or not p1.Parent then
+		return 0
+	end
+	const b = p1.Position
+
+	local c: Vector3? = nil
+	const eid = tri.EntityID
+	if eid ~= nil and type(Remotes.FlyingEntitiesByID) == "table" then
+		const ent = (Remotes.FlyingEntitiesByID :: any)[eid]
+		if type(ent) == "table" and typeof(ent.Pos) == "Vector3" then
+			c = ent.Pos
+		end
+	end
+	if not c then
+		return 0
+	end
+
+	local hits = 0
+	for _, m in tracked_marks do
+		if math.abs(m.Pos.Y - a.Y) <= 18 then
+			if circle_hits_triangle_2d(m.Pos.X, m.Pos.Z, m.Radius, a.X, a.Z, b.X, b.Z, c.X, c.Z) then
+				hits += 1
+			end
+		end
+	end
+	return hits
+end
+
+const function OnStationEvent(payload: unknown, action: unknown)
+	if type(payload) ~= "table" or type(action) ~= "string" then
+		return
+	end
+	const data = payload :: any
+	const id = data.Id
+	if type(id) ~= "number" then
+		return
+	end
+
+	if action == "Spawn" then
+		if type(data.Targets) == "table" then
+			local mine = false
+			for _, target in data.Targets do
+				if target == Player then
+					mine = true
+					break
+				end
+			end
+			if not mine then
+				return
+			end
+		end
+
+		const model_raw = data.Model
+		const radius = if type(data.Radius) == "number" then data.Radius else 10
+		if typeof(model_raw) == "Instance" then
+			const model: Instance = model_raw
+			task.spawn(function()
+				const base = model:FindFirstChild("Base") or model:WaitForChild("Base", 1)
+				if base and base:IsA("BasePart") and model.Parent then
+					tracked_marks[id] = {
+						Pos = base.Position,
+						Radius = radius,
+					}
+				end
+			end)
+		end
+	elseif action == "AnimDestroy" then
+		tracked_marks[id] = nil
+	end
+end
+
+const function OnLocalFX(fx_name: unknown, payload: unknown)
 	if paused or type(fx_name) ~= "string" then
 		return
 	end
+
+	const now = os.clock()
+
+	if fx_name == "StarShowerGuide" then
+		star_shower_until = math.max(star_shower_until, now + 18)
+	elseif fx_name == "Triangulate" and type(payload) == "table" then
+		const p = payload :: any
+		const part1_raw = p.Part1
+		const root_pos_raw = p.RootPos
+		const char = Player.Character
+		if typeof(part1_raw) == "Instance" and typeof(root_pos_raw) == "Vector3" and char then
+			const part1_inst: Instance = part1_raw
+			const root_pos: Vector3 = root_pos_raw
+			if part1_inst:IsA("BasePart") and part1_inst:IsDescendantOf(char) then
+				const dur = if type(p.Dur) == "number" and p.Dur > 0 then p.Dur else 3
+				const tri: TrackedTriangulate = {
+					Start = now,
+					End = now + dur,
+					RootPos = root_pos,
+					Part1 = part1_inst,
+					EntityID = if type(p.FlyingEntityID) == "number" then p.FlyingEntityID else nil,
+					MarksCaught = 0,
+					Credited = false,
+				}
+				table.insert(recent_triangulates, tri)
+
+				-- Sample marks inside the triangle right as Triangulate resolves
+				task.delay(math.max(0.1, dur - 0.05), function()
+					const m = count_marks_for_tri(tri)
+					if m > tri.MarksCaught then
+						tri.MarksCaught = m
+					end
+				end)
+
+				-- Prune expired triangulate records
+				for i = #recent_triangulates, 1, -1 do
+					if now - recent_triangulates[i].End > 6 then
+						table.remove(recent_triangulates, i)
+					end
+				end
+			end
+		end
+	elseif fx_name == "FallingStar" and type(payload) == "table" then
+		const p = payload :: any
+		local is_mine = p.Target == Player
+		if not is_mine and p.Target == nil and typeof(p.Pos) == "Vector3" then
+			const char = Player.Character
+			const hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if hrp and hrp:IsA("BasePart") and (hrp.Position - p.Pos).Magnitude <= 120 then
+				is_mine = true
+			end
+		end
+
+		if is_mine and signal_to_combos["combo:Pentamarks"] then
+			const in_star_shower = now <= star_shower_until
+			for i = #recent_triangulates, 1, -1 do
+				const tri = recent_triangulates[i]
+				if not tri.Credited and now >= tri.Start - 0.2 and now <= tri.End + 3.0 then
+					if not in_star_shower then
+						-- No Star Shower SSA active -> Shooting Star during our Triangulate is a Pentamarks proc!
+						tri.Credited = true
+						FireSignal("combo:Pentamarks", 1)
+						break
+					else
+						-- Star Shower SSA active simultaneously -> verify >= 5 Marks inside our Triangulate
+						const marks = math.max(tri.MarksCaught, count_marks_for_tri(tri))
+						if marks >= 5 then
+							tri.Credited = true
+							FireSignal("combo:Pentamarks", 1)
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+
 	FireSignal(`fx:{fx_name}`, 1)
 end
 
@@ -1131,6 +1257,7 @@ const function Reset()
 
 	table.clear(entries)
 	table.clear(bag_pool)
+	table.clear(recent_triangulates)
 	bag_pool_total = 0
 	pending_convert_shares = nil
 	pending_convert_ts = 0
@@ -1220,7 +1347,7 @@ const function BuildTextReport(): string
 	end
 
 	table.insert(lines, "")
-	table.insert(lines, "-- Active Hive Combos --")
+	table.insert(lines, `-- Active Hive Combos (Total Triggers: {snap.TotalHiveComboTriggers}) --`)
 	if #snap.HiveCombos == 0 then
 		table.insert(lines, "(No active Hive Combos detected)")
 	else
@@ -1237,7 +1364,7 @@ const function BuildTextReport(): string
 	end
 
 	table.insert(lines, "")
-	table.insert(lines, "-- Passives & Ability Combos --")
+	table.insert(lines, `-- Passives & Ability Combos (Total Triggers: {snap.TotalPassiveTriggers}) --`)
 	if #snap.Passives == 0 then
 		table.insert(lines, "(No active Passives detected)")
 	else
@@ -1255,6 +1382,7 @@ return {
 	OnPassiveEvent = OnPassiveEvent,
 	OnBuffEvent = OnBuffEvent,
 	OnAbilityTokenEvent = OnAbilityTokenEvent,
+	OnStationEvent = OnStationEvent,
 	OnLocalFX = OnLocalFX,
 	OnAlert = OnAlert,
 	SyncHiveCombos = SyncHiveCombos,

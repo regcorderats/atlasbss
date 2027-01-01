@@ -418,7 +418,7 @@ return function(parent: ScreenGui, main_window: GuiObject): TrackerWindow
 		else
 			add_section_header(
 				list_box,
-				`Active Hive Combos ({#snap.HiveCombos}) - Total Condition Triggers: {snap.TotalHiveComboTriggers}`,
+				`Active Hive Combos ({#snap.HiveCombos}) - Total Triggers: {snap.TotalHiveComboTriggers}`,
 				order
 			)
 			order += 1

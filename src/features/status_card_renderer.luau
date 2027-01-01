@@ -314,11 +314,19 @@ const function Render(payload: StatusCardPayload): string
 
 		-- Right Card: Active Hive Combos & Passives
 		PngCanvas.DrawCard(c, rx, cur_y, half_w, row2_h)
-		PngCanvas.DrawText(c, rx + 12, cur_y + 10, "COMBO TRIGGERS (HIVE & PASSIVES)", C.TEXT, 1)
+		local total_hc_trig = 0
+		for _, hc in payload.HiveCombos do
+			total_hc_trig += hc.Triggers
+		end
+		local total_p_trig = 0
+		for _, p in payload.Passives do
+			total_p_trig += p.Triggers
+		end
+		PngCanvas.DrawText(c, rx + 12, cur_y + 10, `COMBOS (HIVE:{total_hc_trig}X  PASSIVE:{total_p_trig}X)`, C.TEXT, 1)
 
 		local cy = cur_y + 26
-		-- Hive Combos sub-list (up to 4)
-		const max_hc = math.min(4, #payload.HiveCombos)
+		-- Hive Combos sub-list (up to 5, triggered combos sorted first)
+		const max_hc = math.min(5, #payload.HiveCombos)
 		if max_hc > 0 then
 			for i = 1, max_hc do
 				const hc = payload.HiveCombos[i]

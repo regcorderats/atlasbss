@@ -430,7 +430,7 @@ const function format_combos_block(snap: Tracker.TrackerSnapshot): string
 	const lines: { string } = {}
 
 	if #snap.HiveCombos > 0 then
-		table.insert(lines, "Hive Combos:")
+		table.insert(lines, `Hive Combos (Total: {snap.TotalHiveComboTriggers}x):`)
 		for i = 1, math.min(10, #snap.HiveCombos) do
 			const hc = snap.HiveCombos[i]
 			if hc.IsConditional then
@@ -445,7 +445,7 @@ const function format_combos_block(snap: Tracker.TrackerSnapshot): string
 					)
 				)
 			else
-				table.insert(lines, `  {hc.DisplayName} [Always Active]`)
+				table.insert(lines, `  {hc.DisplayName} [Active]`)
 			end
 		end
 	end
@@ -454,7 +454,7 @@ const function format_combos_block(snap: Tracker.TrackerSnapshot): string
 		if #lines > 0 then
 			table.insert(lines, "")
 		end
-		table.insert(lines, "Passives:")
+		table.insert(lines, `Passives (Total: {snap.TotalPassiveTriggers}x):`)
 		for i = 1, math.min(10, #snap.Passives) do
 			const p = snap.Passives[i]
 			const prog = if p.MaxProgress > 0 then ` ({p.Progress}/{p.MaxProgress})` else ""
