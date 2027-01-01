@@ -141,7 +141,7 @@ Manager.Add("precise_maintain", function(context)
 	end
 
 	return true
-end, { "NoFarm" })
+end, { "NoFarm", "QuestFocus" })
 
 const function refresh()
 	Manager.EnabledTasks.precise_maintain = StateConfig.precise or StateConfig.convert_precise_stand or nil

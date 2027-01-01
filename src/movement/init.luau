@@ -311,6 +311,16 @@ const function FarmParticle<K, V>(
 				end
 
 				bucket[id] = nil
+				if type(id) == "number" then
+					const token = Items.TokensIdMap[id]
+					if token and (token.Bucket1 == bucket or token.Bucket2 == bucket) then
+						token.Bucket1[id] = nil
+						const bucket2 = token.Bucket2
+						if bucket2 then
+							bucket2[id] = nil
+						end
+					end
+				end
 				return true
 			else
 				return true

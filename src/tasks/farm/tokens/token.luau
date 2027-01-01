@@ -8,10 +8,69 @@ const CheckRange = require("@s/tasks/farm/utils/check_range")
 const FarmParticle = require("@s/movement").FarmParticle
 const GroundY = require("@s/movement/walk").GroundY
 const Hit = require("@s/tasks/farm/utils/hit")
+const GetBuffTile = require("@s/remotes").GetBuffTile
 
 const Items = require("@s/listeners/state").Items
 const Bucket = Items.Field
 const TokensIdMap = Items.TokensIdMap
+
+const function get_haste_token(
+	context: Types.Context,
+	field: Types.FieldBucket,
+	nearestd: number?,
+	start_pos: Vector3,
+	speed: number,
+	now: number
+): (Types.TokenBucket?, number?, Vector3?, number?)
+	const tile = GetBuffTile("Haste")
+	if tile then
+		const combo = tile.Combo or 0
+		const time_left = math.max(0, tile.TimerDur - (workspace:GetServerTimeNow() - tile.TimerStart))
+		if combo >= 10 and time_left > 8 then
+			return nil, nil, nil, nearestd
+		end
+	end
+
+	local id_bucket: Types.TokenBucket?
+	local id, nearest
+	const ref_y = GroundY(start_pos)
+
+	for _, bucket in { field.Token, field.PriorityToken } do
+		for i, pos in bucket do
+			const token = TokensIdMap[i]
+			if not token or not token.IsHaste then
+				continue
+			end
+
+			if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
+				continue
+			end
+
+			const dx = pos.X - start_pos.X
+			const dz = pos.Z - start_pos.Z
+			const distance = dx * dx + dz * dz
+
+			if
+				nearestd and distance >= nearestd
+				or not CheckRange(pos, context.Origin, context.Range)
+				or context.Avoid and Hit(context.Avoid, start_pos, pos)
+			then
+				continue
+			end
+
+			if token.End - now - 0.5 < math.sqrt(distance) / speed then
+				continue
+			end
+
+			id_bucket = bucket
+			id = i
+			nearest = pos
+			nearestd = distance
+		end
+	end
+
+	return id_bucket, id, nearest, nearestd
+end
 
 const function get_token(
 	context: Types.Context,
@@ -37,7 +96,7 @@ const function get_token(
 		table.insert(buckets, field.BuffToken)
 	end
 
-	if context.LootTreats or StateConfig.honey_tokens or (loot_wl and loot_wl.Treat) then
+	if context.LootTreats or StateConfig.honey_tokens or (context.LootOnly and (not loot_wl or loot_wl.Treat)) then
 		table.insert(buckets, field.TreatToken)
 	end
 
@@ -46,6 +105,16 @@ const function get_token(
 		for i, entry in bucket do
 			const token = TokensIdMap[i]
 			if loot_wl and (not token or not token.ItemKey or not loot_wl[token.ItemKey]) then
+				continue
+			end
+
+			if
+				context.LootOnly
+				and bucket == field.TreatToken
+				and not context.LootTreats
+				and not StateConfig.honey_tokens
+				and (not token or token.ItemKey ~= "Treat")
+			then
 				continue
 			end
 
@@ -151,7 +220,12 @@ Manager.Add("token", function(context)
 
 	if context.NoField then
 		for _, field in Bucket do
-			const id_bucket2, id2, nearest2, nearestd2 = get_token(context, field, nearestd, start_pos, speed, now)
+			local id_bucket2, id2, nearest2, nearestd2
+			if context.HasteOnly then
+				id_bucket2, id2, nearest2, nearestd2 = get_haste_token(context, field, nearestd, start_pos, speed, now)
+			else
+				id_bucket2, id2, nearest2, nearestd2 = get_token(context, field, nearestd, start_pos, speed, now)
+			end
 
 			if nearest2 then
 				id_bucket, id, nearest, nearestd = id_bucket2, id2, nearest2, nearestd2
@@ -165,7 +239,24 @@ Manager.Add("token", function(context)
 			return false
 		end
 
-		id_bucket, id, nearest, nearestd = get_token(context, field, nearestd, start_pos, speed, now)
+		if context.HasteOnly then
+			id_bucket, id, nearest, nearestd = get_haste_token(context, field, nearestd, start_pos, speed, now)
+		else
+			id_bucket, id, nearest, nearestd = get_token(context, field, nearestd, start_pos, speed, now)
+
+			const none_field = if context.IncludeNoneField then Bucket.None else nil
+			if none_field and none_field ~= field and context.Origin then
+				const saved_range = context.Range
+				context.Range = context.LootEdgeRange or 45
+				const id_bucket2, id2, nearest2, nearestd2 =
+					get_token(context, none_field, nearestd, start_pos, speed, now)
+				context.Range = saved_range
+
+				if nearest2 then
+					id_bucket, id, nearest, nearestd = id_bucket2, id2, nearest2, nearestd2
+				end
+			end
+		end
 	end
 
 	return if nearest and id then FarmParticle(nearest, 2.4, id_bucket, id, true) else true

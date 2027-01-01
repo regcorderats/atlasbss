@@ -13,6 +13,7 @@ export type Task = {
 
 const Queue: { Task } = {}
 const Fallback: { Task } = {}
+const FallbackByName: { [Types.TaskName]: Task? } = {}
 const EnabledTasks: { [Types.TaskName]: boolean? } = {}
 const Priorities: { [Types.TaskName]: number? } = {}
 
@@ -51,6 +52,10 @@ const function Add(
 		FN = fn,
 	}
 
+	if farm_priority then
+		FallbackByName[name] = entry
+	end
+
 	const count = #target_queue
 	if count == 0 or target_queue[count].Priority <= priority then
 		target_queue[count + 1] = entry
@@ -68,6 +73,7 @@ const function Remove(name: Types.TaskName)
 	-- stylua: ignore end
 
 	Priorities[name] = nil
+	FallbackByName[name] = nil
 	const target_queue = if table.find(Order.farm, name) then Fallback else Queue
 	const start_index = find_priority_index(target_queue, prio, #target_queue, false)
 
@@ -151,6 +157,15 @@ end
 const function CancelTask2(name: Types.TaskName)
 	const t2 = State.Task2
 	const prio = Priorities[name]
+	const entry = FallbackByName[name]
+
+	if entry and entry.SkipConditions then
+		for _, cond in entry.SkipConditions do
+			if cond and Context[cond] then
+				return
+			end
+		end
+	end
 
 	if t2 and prio and not Context.Avoid and prio < (Context.Priority or t2.Priority) then
 		Context.Cancelled2 = true

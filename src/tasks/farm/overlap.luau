@@ -230,6 +230,6 @@ Manager.Add("overlap", function(): boolean
 
 	active_zones = find_best_overlap(collect_zones(field))
 	return true
-end, { "NoFarm" })
+end, { "NoFarm", "QuestFocus" })
 
 return CheckOverlap

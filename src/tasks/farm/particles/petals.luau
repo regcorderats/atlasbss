@@ -140,7 +140,12 @@ const function catch_petal(
 end
 
 Manager.Add("petals", function(context)
+	if context.QuestFocus and QuestTasks.BloomsOnly then
+		return true
+	end
+
 	const quest = QuestTasks.Petals
+	const quest_color = QuestTasks.PetalColor
 	if not StateConfig.petals and not quest then
 		return true
 	end
@@ -183,6 +188,10 @@ Manager.Add("petals", function(context)
 			end
 
 			const color = if data.Color then string.lower(data.Color) else nil
+			if context.QuestFocus and quest_color and color and color ~= quest_color then
+				continue
+			end
+
 			const enabled = not color or StateConfig[`petals_{color}`] == true
 			if not enabled and not quest then
 				continue
@@ -194,7 +203,10 @@ Manager.Add("petals", function(context)
 			end
 
 			const raw_prio = if color then StateConfig[`petals_{color}_prio`] else nil
-			const weight = if enabled and type(raw_prio) == "number" then math.max(1, raw_prio) else 1
+			const weight = if quest_color and color == quest_color
+				then 100
+				elseif enabled and type(raw_prio) == "number" then math.max(1, raw_prio)
+				else 1
 			const catch_window = math.clamp(data.Duration * 0.22, 0.3, 0.55)
 
 			targets[#targets + 1] = {

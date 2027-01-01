@@ -28,5 +28,5 @@ Manager.Add("duped_tokens", function(context)
 
 		return false
 	end)
-end, { "NoFarm" })
+end, { "NoFarm", "SkipDuped" })
 return nil

@@ -39,5 +39,5 @@ Manager.Add("coconuts", function(context)
 		nil,
 		if convert then Manager.Priorities.precise_avoid else nil
 	)
-end, { "NoFarm", "NoWait" })
+end, { "NoFarm", "NoWait", "QuestFocus" })
 return nil

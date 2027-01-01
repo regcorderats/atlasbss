@@ -22,6 +22,7 @@ export type Token = {
 	read Bucket2: TokenBucket?,
 	read ItemKey: string?,
 	read BuffName: string?,
+	read IsHaste: boolean?,
 }
 export type TokenBucket = { [number]: Vector3? } | { [number]: BuffToken? }
 

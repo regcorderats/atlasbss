@@ -75,6 +75,7 @@ const Groups: { PuffLootGroup } = {
 		Title = "Eggs & Stickers",
 		Items = {
 			{ Key = "Sticker", Name = "Stickers & Hive Skins", Default = true },
+			{ Key = "Beequip", Name = "Beequips", Default = true },
 			{ Key = "GiftedMythic", Name = "Gifted Mythic Egg", Default = true },
 			{ Key = "GiftedDiamond", Name = "Gifted Diamond Egg", Default = true },
 			{ Key = "GiftedGold", Name = "Gifted Gold Egg", Default = true },

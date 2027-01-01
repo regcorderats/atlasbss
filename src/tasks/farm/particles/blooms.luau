@@ -6,9 +6,10 @@ const Bucket = require("@s/listeners/state").Items.Bloom
 const StateConfig = require("@s/core/config").Values
 
 const GetField = require("@s/listeners/get_item_field")
+const FarmParticle = require("@s/movement").FarmParticle
 const Hit = require("@s/tasks/farm/utils/hit")
 
-const function get_bloom_prio(petals: { string }?): number?
+const function get_bloom_prio(petals: { string }?, quest_blooms: boolean?, quest_color: string?): number?
 	if not petals or #petals == 0 then
 		return 0
 	end
@@ -16,6 +17,10 @@ const function get_bloom_prio(petals: { string }?): number?
 	local best: number? = nil
 	for _, petal in petals do
 		const key = string.lower(petal)
+		if quest_color and key == quest_color then
+			return 100
+		end
+
 		if not StateConfig[`blooms_{key}`] then
 			continue
 		end
@@ -26,6 +31,10 @@ const function get_bloom_prio(petals: { string }?): number?
 		if not best or prio > best then
 			best = prio
 		end
+	end
+
+	if not best and quest_blooms then
+		return 0
 	end
 
 	return best
@@ -48,7 +57,10 @@ Manager.Add("blooms", function(context)
 
 	const root = State.Root
 	const start_pos = root.Position
-	local nearest, nearestd
+	const quest_blooms = QuestTasks.Blooms
+	const quest_color = QuestTasks.PetalColor
+	local nearest: Vector3?
+	local nearestd: number?
 	local best_prio = -1
 
 	for i, data in Bucket do
@@ -58,7 +70,7 @@ Manager.Add("blooms", function(context)
 			continue
 		end
 
-		const prio = get_bloom_prio(data.Petals)
+		const prio = get_bloom_prio(data.Petals, quest_blooms, quest_color)
 		if not prio then
 			continue
 		end
@@ -81,8 +93,14 @@ Manager.Add("blooms", function(context)
 	end
 
 	if nearest then
+		if context.QuestFocus and nearestd and nearestd > 100 then
+			if not FarmParticle(nearest, 8) then
+				return false
+			end
+		end
+
 		context.Origin = nearest
-		context.Range = 25
+		context.Range = if context.QuestFocus then 12 else 25
 	end
 
 	return true

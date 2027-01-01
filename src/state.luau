@@ -44,6 +44,8 @@ export type TaskSkipCondition =
 	| "Avoid"
 	| "Origin"
 	| "Range"
+	| "QuestFocus"
+	| "SkipDuped"
 
 export type TaskCancelKey = "Cancelled" | "Cancelled2"
 
@@ -65,10 +67,13 @@ export type Context = {
 	--tokens
 	IgnorePrioBuff: boolean?,
 	IgnoreHeight: boolean?,
+	HasteOnly: boolean?,
+	IncludeNoneField: boolean?,
+	LootEdgeRange: number?,
 	LootOnly: boolean?,
 	LootTreats: boolean?,
 	LootWhitelist: { [string]: boolean? }?,
-	PuffLootPriority: { [string]: boolean? }?,
+	PuffLootPriority: ({ [string]: boolean? } | boolean)?,
 
 	Precise: {
 		ID: number,

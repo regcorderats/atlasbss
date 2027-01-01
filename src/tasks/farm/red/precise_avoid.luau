@@ -437,5 +437,5 @@ Manager.Add("precise_avoid", function(context)
 	end
 
 	return true
-end, { "NoFarm" })
+end, { "NoFarm", "QuestFocus" })
 return nil

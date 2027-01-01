@@ -156,5 +156,5 @@ Manager.Add("duped_smiley", function(context)
 	end
 
 	return not context.Cancelled and not context.Cancelled2
-end, { "NoFarm" })
+end, { "NoFarm", "SkipDuped" })
 return nil

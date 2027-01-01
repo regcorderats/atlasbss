@@ -81,5 +81,5 @@ Manager.Add("lobs", function(context)
 	end
 
 	return not context.Cancelled and not context.Cancelled2
-end, { "NoFarm" })
+end, { "NoFarm", "QuestFocus" })
 return nil

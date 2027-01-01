@@ -92,5 +92,5 @@ Manager.Add("xflame_lineup", function(context)
 	end, 4)
 
 	return true
-end, { "Avoid", "NoFarm", "Range", "Origin" })
+end, { "Avoid", "NoFarm", "Range", "Origin", "QuestFocus" })
 return nil

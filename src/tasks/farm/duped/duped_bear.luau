@@ -28,5 +28,5 @@ Manager.Add("duped_bear", function(context)
 	return FarmDuped(context, Bucket, function(_, data)
 		return data.End - os.clock() > 6 and GetBuffInfo(icon_to_morph[data.Icon]) ~= nil
 	end)
-end, { "NoFarm" })
+end, { "NoFarm", "SkipDuped" })
 return nil

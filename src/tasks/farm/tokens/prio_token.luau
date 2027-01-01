@@ -104,6 +104,44 @@ Manager.Add("prio_token", function(context)
 	local id_bucket
 	local id, nearest, nearestd
 
+	if context.HasteOnly then
+		const server_time = workspace:GetServerTimeNow()
+		const haste_combo, haste_rem = get_buff_state("Haste", server_time)
+		if haste_combo < 10 or haste_rem <= 6 then
+			for _, hb in { field.Token, field.PriorityToken } do
+				for i, pos in hb do
+					const token = TokensIdMap[i]
+					if not token or not token.IsHaste then
+						continue
+					end
+
+					if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
+						continue
+					end
+
+					const dx = pos.X - start_pos.X
+					const dz = pos.Z - start_pos.Z
+					const distance = dx * dx + dz * dz
+
+					if nearestd and distance >= nearestd or context.Avoid and Hit(context.Avoid, start_pos, pos) then
+						continue
+					end
+
+					if token.End - now - 0.5 < math.sqrt(distance) / speed then
+						continue
+					end
+
+					id_bucket = hb
+					id = i
+					nearest = pos
+					nearestd = distance
+				end
+			end
+		end
+
+		return if nearest and id then FarmParticle(nearest, 2.4, id_bucket, id, true) else true
+	end
+
 	const loot_wl = context.LootWhitelist
 	const bucket_sticker = field.Sticker
 	if not loot_wl or loot_wl.Sticker then
@@ -178,15 +216,24 @@ Manager.Add("prio_token", function(context)
 
 	const puff_prio = context.PuffLootPriority
 	if puff_prio and not loot_only then
+		const puff_wl = if type(puff_prio) == "table" then puff_prio else nil
 		const puff_buckets: { { [number]: Vector3? } } = { bucket_items }
-		if puff_prio.Treat then
+		if not puff_wl or puff_wl.Treat then
 			table.insert(puff_buckets, field.TreatToken)
 		end
 
 		for _, pb in puff_buckets do
 			for i, pos in pb do
 				const token = TokensIdMap[i]
-				if not token or not token.ItemKey or not puff_prio[token.ItemKey] then
+				if not token then
+					continue
+				end
+
+				if pb == field.TreatToken and token.ItemKey ~= "Treat" then
+					continue
+				end
+
+				if puff_wl and (not token.ItemKey or not puff_wl[token.ItemKey]) then
 					continue
 				end
 
@@ -198,11 +245,7 @@ Manager.Add("prio_token", function(context)
 				const dz = pos.Z - start_pos.Z
 				const distance = dx * dx + dz * dz
 
-				if
-					nearestd and distance >= nearestd
-					or not CheckRange(pos, context.Origin, context.Range)
-					or context.Avoid and Hit(context.Avoid, start_pos, pos)
-				then
+				if nearestd and distance >= nearestd or context.Avoid and Hit(context.Avoid, start_pos, pos) then
 					continue
 				end
 

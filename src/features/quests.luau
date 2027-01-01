@@ -40,6 +40,8 @@ export type StateQuests = {
 		DupedTokens: boolean?,
 		Petals: boolean?,
 		Blooms: boolean?,
+		BloomsOnly: boolean?,
+		PetalColor: string?,
 	},
 }
 
@@ -114,8 +116,12 @@ const function get_quest_type(task_info: Types.QuestTask): string?
 		return if StateConfig.quest_puffs then "Puffshrooms" else nil
 	elseif task_info.Type == "Have Total" then
 		const tag = task_info.Tag
-		if StateConfig.quest_petals and type(tag) == "table" and tag[1] == "Petals" then
-			return "Petals"
+		if StateConfig.quest_petals and type(tag) == "table" then
+			if tag[1] == "Petals" then
+				return "Petals"
+			elseif tag[1] == "Blooms" then
+				return "Blooms"
+			end
 		end
 	elseif task_info.Type == "Use Items" then
 		if task_info.Item == "RoyalJelly" then
@@ -304,6 +310,7 @@ const function Refresh()
 
 						if field and FieldNames[field] then
 							quest.Field = field
+							quest.Color = color
 							quest.NPC = quest_data.NPC
 							table.insert(list, quest)
 						elseif not field and color then
@@ -311,6 +318,13 @@ const function Refresh()
 							quest.NPC = quest_data.NPC
 							table.insert(list, quest)
 						end
+					elseif quest_type == "Blooms" then
+						const field = if task_info.Tag[2] == "DefeatedIn" then task_info.Tag[3] else nil
+						if field and FieldNames[field] then
+							quest.Field = field
+						end
+						quest.NPC = quest_data.NPC
+						table.insert(list, quest)
 					elseif quest_type == "Items" and string.find(quest.Description, "Feed", 1, true) then
 						quest.Type = "Feed"
 						quest.Progress = task_prog
@@ -330,6 +344,9 @@ const function Refresh()
 						table.insert(priority, quest)
 					elseif quest_type == "Mob" then
 						quest.MonsterType = task_info.MonsterType
+						if task_info.Zone and FieldNames[task_info.Zone] then
+							quest.Field = task_info.Zone
+						end
 						table.insert(priority, quest)
 					elseif quest_type == "Toy" then
 						quest.Toy = task_info.Toy

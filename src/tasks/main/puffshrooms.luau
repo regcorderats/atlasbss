@@ -14,6 +14,8 @@ const Field = require("@s/movement/field")
 const SetField = Field.Set
 const FindField = Field.Find
 const FarmParticle = require("@s/movement").FarmParticle
+const GroundY = require("@s/movement/walk").GroundY
+const CheckRange = require("@s/tasks/farm/utils/check_range")
 const Farm = require("@s/tasks").Farm
 
 const Items = require("@s/listeners/state").Items
@@ -106,31 +108,105 @@ const function get_spore_field(): string?
 	return field
 end
 
-const function has_matching_loot(bucket: Types.FieldBucket, wl: { [string]: boolean? }?): (boolean, boolean)
+const LOOT_EDGE_RANGE = 45
+
+const function is_token_reachable(
+	id: number,
+	pos: Vector3,
+	origin: Vector3?,
+	range: number?,
+	start_pos: Vector3,
+	ref_y: number,
+	speed: number,
+	now: number
+): boolean
+	if math.abs(pos.Y - ref_y) > 6 then
+		return false
+	end
+
+	if not CheckRange(pos, origin, range) then
+		return false
+	end
+
+	const token = Items.TokensIdMap[id]
+	if token then
+		const dx = pos.X - start_pos.X
+		const dz = pos.Z - start_pos.Z
+		if token.End - now - 0.5 < math.sqrt(dx * dx + dz * dz) / speed then
+			return false
+		end
+	end
+
+	return true
+end
+
+const function bucket_has_matching_loot(
+	bucket: Types.FieldBucket,
+	wl: { [string]: boolean? }?,
+	origin: Vector3?,
+	range: number?,
+	start_pos: Vector3,
+	ref_y: number,
+	speed: number,
+	now: number
+): (boolean, boolean)
 	const id_map = Items.TokensIdMap
-	const has_sticker = next(bucket.Sticker) ~= nil and (not wl or wl.Sticker == true)
 
-	if not wl then
-		return has_sticker, has_sticker or next(bucket.ItemToken) ~= nil
+	if not wl or wl.Sticker == true then
+		for id, pos in bucket.Sticker do
+			if is_token_reachable(id, pos, nil, nil, start_pos, ref_y, speed, now) then
+				return true, true
+			end
+		end
 	end
 
-	if has_sticker then
-		return true, true
-	end
-
-	for id in bucket.ItemToken do
+	for id, pos in bucket.ItemToken do
 		const token = id_map[id]
-		if token and token.ItemKey and wl[token.ItemKey] then
+		if wl and (not token or not token.ItemKey or not wl[token.ItemKey]) then
+			continue
+		end
+
+		if is_token_reachable(id, pos, origin, range, start_pos, ref_y, speed, now) then
 			return false, true
 		end
 	end
 
-	if wl.Treat then
-		for id in bucket.TreatToken do
+	if not wl or wl.Treat == true then
+		for id, pos in bucket.TreatToken do
 			const token = id_map[id]
-			if token and token.ItemKey == "Treat" then
+			if not token or token.ItemKey ~= "Treat" then
+				continue
+			end
+
+			if is_token_reachable(id, pos, origin, range, start_pos, ref_y, speed, now) then
 				return false, true
 			end
+		end
+	end
+
+	return false, false
+end
+
+const function has_matching_loot(
+	field_bucket: Types.FieldBucket,
+	none_bucket: Types.FieldBucket?,
+	wl: { [string]: boolean? }?,
+	origin: Vector3
+): (boolean, boolean)
+	const start_pos = State.Root.Position
+	const ref_y = GroundY(start_pos)
+	const speed = math.max(1, State.Humanoid.WalkSpeed)
+	const now = os.clock()
+
+	const s1, a1 = bucket_has_matching_loot(field_bucket, wl, origin, nil, start_pos, ref_y, speed, now)
+	if a1 then
+		return s1, true
+	end
+
+	if none_bucket and none_bucket ~= field_bucket then
+		const s2, a2 = bucket_has_matching_loot(none_bucket, wl, origin, LOOT_EDGE_RANGE, start_pos, ref_y, speed, now)
+		if a2 then
+			return s2, true
 		end
 	end
 
@@ -150,26 +226,29 @@ const function collect_loot(data: Types.Puffshroom)
 		NoFarm = true,
 		LootOnly = true,
 		LootWhitelist = wl,
+		IncludeNoneField = true,
+		LootEdgeRange = LOOT_EDGE_RANGE,
 		IgnorePrioBuff = true,
 		IgnoreTokenLink = true,
 	}
 
 	const bucket = assert(Items.Field[data.Field])
+	const none_bucket = Items.Field.None
 	const start_time = os.clock()
-	const end_time = start_time + 5
+	const end_time = start_time + 4.5
 	local last_loot: number? = nil
 
 	while not Context.Cancelled and os.clock() < end_time and RunService.Heartbeat:Wait() do
-		const sticker_loot, any_loot = has_matching_loot(bucket, wl)
-		options.Range = if sticker_loot then nil else 25
+		const _, any_loot = has_matching_loot(bucket, none_bucket, wl, data.Pos)
+		options.IgnoreTokenLink = not any_loot
 
 		if any_loot then
 			last_loot = os.clock()
 		else
 			const seen = last_loot
-			if seen and os.clock() - seen > (if wl then 0.8 else 2) then
+			if seen and os.clock() - seen > 0.35 then
 				break
-			elseif not seen and wl and os.clock() - start_time > 1.5 then
+			elseif not seen and os.clock() - start_time > 0.65 then
 				break
 			end
 		end
@@ -192,10 +271,12 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 		SkipOverlap = true,
 		Origin = data.Pos,
 		Range = 25,
-		PuffLootPriority = if StateConfig.puffs_loot and StateConfig.puffs_loot_filter
-			then StateConfig.puffs_loot_items
+		PuffLootPriority = if StateConfig.puffs_loot
+			then (if StateConfig.puffs_loot_filter then StateConfig.puffs_loot_items else true)
 			else nil,
 	}
+
+	local reached_field = FindField(State.Root.Position) == data.Field
 
 	while instance.Parent and not Context.Cancelled and RunService.Heartbeat:Wait() do
 		const physical_field = FindField(State.Root.Position)
@@ -207,10 +288,13 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 				Items.PuffshroomCurrent = nil
 				return
 			end
-		elseif get_distance(data.Pos) > 400 then
-			FarmParticle(data.Pos, 12)
-			if Context.Cancelled or not instance.Parent then
-				break
+		else
+			reached_field = true
+			if get_distance(data.Pos) > 400 then
+				FarmParticle(data.Pos, 12)
+				if Context.Cancelled or not instance.Parent then
+					break
+				end
 			end
 		end
 
@@ -225,9 +309,11 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 	end
 
 	Items.PuffshroomCurrent = nil
-	Items.PuffshroomLooting = true
-	collect_loot(data)
-	Items.PuffshroomLooting = nil
+	if reached_field then
+		Items.PuffshroomLooting = true
+		collect_loot(data)
+		Items.PuffshroomLooting = nil
+	end
 end
 
 Manager.Add("puffshrooms", function()

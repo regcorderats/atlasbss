@@ -2,7 +2,8 @@ const Types = require("@s/types")
 const Manager = require("@s/core/manager")
 const State = require("@s/state")
 const StateConfig = require("@s/core/config").State
-const GetBuffTile = require("@s/remotes").GetBuffTile
+const Remotes = require("@s/remotes")
+const GetBuffTile = Remotes.GetBuffTile
 
 const Services = require("@s/services")
 const CoreStats = Services.LocalPlayer.CoreStats
@@ -36,11 +37,39 @@ for _, icon in BearMorphIcons do
 	icon_to_morph[icon] = true
 end
 
+const function extract_asset_id(icon: string): string?
+	return string.match(icon, "%d+")
+end
+
 const item_icons: { [string]: string? } = {}
-for _, decal in require("@s/services").ReplicatedStorage.EggTypes:GetChildren() do
+const item_icons_by_id: { [string]: string? } = {}
+
+for _, decal in Services.ReplicatedStorage.EggTypes:GetChildren() do
 	if decal:IsA("Decal") then
-		const key = string.gsub(decal.Name, "Icon$", "")
-		item_icons[decal.Texture] = key
+		const key = string.gsub(string.gsub(decal.Name, "IconSquare$", ""), "Icon$", "")
+		const tex = decal.Texture
+		if tex ~= "" then
+			item_icons[tex] = key
+			const aid = extract_asset_id(tex)
+			if aid then
+				item_icons_by_id[aid] = key
+			end
+		end
+	end
+end
+
+if type(Remotes.BeequipTypes) == "table" then
+	for _, def in Remotes.BeequipTypes do
+		const tex = if type(def) == "table" then def.Icon else nil
+		if type(tex) == "string" and tex ~= "" then
+			if not item_icons[tex] then
+				item_icons[tex] = "Beequip"
+			end
+			const aid = extract_asset_id(tex)
+			if aid and not item_icons_by_id[aid] then
+				item_icons_by_id[aid] = "Beequip"
+			end
+		end
 	end
 end
 
@@ -59,7 +88,12 @@ const HONEY = "rbxassetid://1472135114"
 const TREAT = "rbxassetid://2028574353"
 const TOKEN_LINK = "rbxassetid://1629547638"
 
-const Events = require("@s/remotes").Events
+const HONEY_ID = "1472135114"
+const TREAT_ID = "2028574353"
+const TOKEN_LINK_ID = "1629547638"
+const HASTE_ID = "65867881"
+
+const Events = Remotes.Events
 const func = getconnections(Events.CollectibleEvent.OnClientEvent)[1].Function
 local original: (...unknown) -> ...unknown
 
@@ -75,6 +109,11 @@ const function on_event(name: string, t: unknown): ...unknown
 
 		const field = FindField(pos) or "None"
 		const field_bucket = Fields[field]
+		const icon_id = extract_asset_id(icon)
+		const is_honey = icon == HONEY or icon_id == HONEY_ID
+		const is_treat = icon == TREAT or icon_id == TREAT_ID
+		const is_token_link = icon == TOKEN_LINK or icon_id == TOKEN_LINK_ID
+		const is_haste = icon_id == HASTE_ID
 
 		if field_bucket then
 			local bucket1: { [number]: any } = field_bucket.Token
@@ -83,12 +122,12 @@ const function on_event(name: string, t: unknown): ...unknown
 			local item_key: string? = nil
 			local buff_name: string? = nil
 
-			if icon == HONEY or icon == TREAT then
+			if is_honey or is_treat then
 				bucket1 = field_bucket.TreatToken
-				if icon == TREAT then
+				if is_treat then
 					item_key = "Treat"
 				end
-			elseif icon == TOKEN_LINK then
+			elseif is_token_link then
 				bucket1 = field_bucket.TokenLink
 			elseif rainbow then
 				bucket1 = field_bucket.PriorityToken
@@ -107,7 +146,7 @@ const function on_event(name: string, t: unknown): ...unknown
 					value = { Pos = pos, Name = buff_name }
 				end
 
-				const egg_key = item_icons[icon]
+				const egg_key = item_icons[icon] or (if icon_id then item_icons_by_id[icon_id] else nil)
 				if egg_key then
 					bucket2 = field_bucket.ItemToken
 					item_key = egg_key
@@ -125,9 +164,15 @@ const function on_event(name: string, t: unknown): ...unknown
 				Bucket2 = bucket2,
 				ItemKey = item_key,
 				BuffName = buff_name,
+				IsHaste = if is_haste then true else nil,
 			}
 
-			if buff_name == "Precision" and field == State.FieldName then
+			if
+				buff_name == "Precision"
+				and field == State.FieldName
+				and not State.Context.QuestFocus
+				and not State.Context.NoFarm
+			then
 				const tile = GetBuffTile("Precision")
 				const server_now = workspace:GetServerTimeNow()
 				const combo = if tile then (tile.Combo or 0) else 0
@@ -145,15 +190,17 @@ const function on_event(name: string, t: unknown): ...unknown
 			end
 		end
 
-		if not StateConfig.hide_tokens or StateConfig.hide_honey_tokens and icon ~= HONEY then
+		if not StateConfig.hide_tokens or StateConfig.hide_honey_tokens and not is_honey then
 			return original(name, data)
 		end
-	elseif name == "Collect" then
-		const data = t :: Types.TokenCollectData
-		const id = data.ID
-		const token = TokensIdMap[id]
+	elseif name == "Collect" or name == "Destroy" then
+		const id: number? = if name == "Destroy"
+			then (if type(t) == "number" then t else nil)
+			elseif type(t) == "table" then (t :: Types.TokenCollectData).ID
+			else nil
+		const token = if id ~= nil then TokensIdMap[id] else nil
 
-		if token then
+		if token and id ~= nil then
 			TokensIdMap[id] = nil
 			token.Bucket1[id] = nil
 

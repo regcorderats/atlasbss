@@ -16,5 +16,5 @@ Manager.Add("showers", function(context, background: boolean?)
 	-- stylua: ignore end
 
 	return Route(context, Bucket, field, 1.75, 25, true, background)
-end, { "NoFarm", "NoWait" })
+end, { "NoFarm", "NoWait", "QuestFocus" })
 return nil

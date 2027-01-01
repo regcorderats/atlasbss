@@ -14,6 +14,7 @@ const FieldNames = Field.FieldNames
 
 const FieldAvailable = require("@s/features/field_available")
 const PetalFields = require("@s/utils/constants/petal_fields")
+const Items = require("@s/listeners/state").Items
 
 const field_fallbacks: { [string]: { string }? } = {
 	["Stump Field"] = { "Pine Tree Forest", "Bamboo Field" },
@@ -63,6 +64,10 @@ const function get_quest_field(quest: Types.QuestData): string?
 		return if FieldAvailable(field) then field else nil
 	end
 
+	if quest.Type == "Blooms" then
+		return if FieldAvailable(StateConfig.field) then StateConfig.field else nil
+	end
+
 	const color = quest.Color
 	if not color then
 		return nil
@@ -80,6 +85,8 @@ const function get_target(quest: Types.QuestData): string
 		return "duped tokens"
 	elseif quest.Type == "Goo" then
 		return "goo"
+	elseif quest.Type == "Blooms" then
+		return "blooms"
 	end
 
 	const name = if quest.Type == "Petals" then "petals" else "pollen"
@@ -102,9 +109,44 @@ Manager.Add("quests", function(context)
 
 		if quest.Type == "Duped" then
 			QuestTasks.DupedTokens = true
+			if StateConfig.quest_focus_target then
+				context.QuestFocus = true
+				context.HasteOnly = true
+				context.IgnoreTokenLink = true
+			end
 		elseif quest.Type == "Petals" then
 			QuestTasks.Petals = true
-			QuestTasks.Blooms = StateConfig.quest_near_blooms or nil
+			QuestTasks.Blooms = if StateConfig.quest_near_blooms or StateConfig.quest_focus_target then true else nil
+			QuestTasks.PetalColor = if quest.Color and quest.Color ~= "Any" then string.lower(quest.Color) else nil
+
+			if StateConfig.quest_focus_target then
+				context.QuestFocus = true
+				context.HasteOnly = true
+				context.IgnoreTokenLink = true
+				context.SkipDuped = true
+			end
+
+			if QuestTasks.Blooms and next(Items.Bloom) then
+				Manager.EnabledTasks.blooms = true
+			end
+			const field_bucket = Items.Field[field]
+			if field_bucket and next(field_bucket.Petal) then
+				Manager.EnabledTasks.petals = true
+			end
+		elseif quest.Type == "Blooms" then
+			QuestTasks.Blooms = true
+			QuestTasks.BloomsOnly = true
+
+			if StateConfig.quest_focus_target then
+				context.QuestFocus = true
+				context.HasteOnly = true
+				context.IgnoreTokenLink = true
+				context.SkipDuped = true
+			end
+
+			if next(Items.Bloom) then
+				Manager.EnabledTasks.blooms = true
+			end
 		elseif quest.Type == "Goo" and StateConfig.quest_goo_method == "Gumdrops" then
 			context.Gumdrops = true
 			Manager.EnabledTasks.materials = true
@@ -147,15 +189,25 @@ for _, name in
 		"quest_xmas_prio",
 		"quest_pollen",
 		"quest_goo",
-		"quest_petals",
 	}
 do
 	Config.OnChange(name, refresh)
 end
 
+Config.OnChange("quest_petals", function()
+	refresh()
+	BloomsToggle()
+end)
+
+Config.OnChange("quest_focus_target", function()
+	refresh()
+	BloomsToggle()
+end)
+
 Config.OnChange("quest_enabled", function()
 	refresh()
 	PuffshroomsToggle()
+	BloomsToggle()
 end)
 
 refresh()

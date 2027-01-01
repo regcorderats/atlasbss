@@ -18,7 +18,11 @@ const FindField = Field.Find
 
 const FieldAvailable = require("@s/features/field_available")
 const Combat = require("@s/features/combat")
-const Move = require("@s/movement").Move
+const Quests = require("@s/features/quests")
+const StateQuests = Quests.State
+const Movement = require("@s/movement")
+const Move = Movement.Move
+const FarmParticle = Movement.FarmParticle
 const DistanceSq = require("@s/movement/walk").HorizontalDistanceSquared
 const Farm = require("@s/tasks").Farm
 
@@ -27,31 +31,115 @@ type MobSpawner = {
 	read Spawner: string,
 	read Field: string,
 	read Config: MobConfigKey,
+	read MonsterType: string,
 	read Match: string,
 }
 
+type QuestMobNeed = {
+	Any: boolean?,
+	Fields: { [string]: boolean? },
+}
+
 const MOB_SPAWNERS: { MobSpawner } = {
-	{ Spawner = "MushroomBush", Field = "Mushroom Field", Config = "ladybug", Match = "Ladybug" },
-	{ Spawner = "Ladybug Bush", Field = "Clover Field", Config = "ladybug", Match = "Ladybug" },
-	{ Spawner = "Ladybug Bush 2", Field = "Strawberry Field", Config = "ladybug", Match = "Ladybug" },
-	{ Spawner = "Ladybug Bush 3", Field = "Strawberry Field", Config = "ladybug", Match = "Ladybug" },
+	{
+		Spawner = "MushroomBush",
+		Field = "Mushroom Field",
+		Config = "ladybug",
+		MonsterType = "Ladybug",
+		Match = "Ladybug",
+	},
+	{
+		Spawner = "Ladybug Bush",
+		Field = "Clover Field",
+		Config = "ladybug",
+		MonsterType = "Ladybug",
+		Match = "Ladybug",
+	},
+	{
+		Spawner = "Ladybug Bush 2",
+		Field = "Strawberry Field",
+		Config = "ladybug",
+		MonsterType = "Ladybug",
+		Match = "Ladybug",
+	},
+	{
+		Spawner = "Ladybug Bush 3",
+		Field = "Strawberry Field",
+		Config = "ladybug",
+		MonsterType = "Ladybug",
+		Match = "Ladybug",
+	},
 
-	{ Spawner = "Rhino Cave 1", Field = "Blue Flower Field", Config = "beetle", Match = "Rhino" },
-	{ Spawner = "Rhino Bush", Field = "Clover Field", Config = "beetle", Match = "Rhino" },
-	{ Spawner = "Rhino Cave 2", Field = "Bamboo Field", Config = "beetle", Match = "Rhino" },
-	{ Spawner = "Rhino Cave 3", Field = "Bamboo Field", Config = "beetle", Match = "Rhino" },
-	{ Spawner = "PineappleBeetle", Field = "Pineapple Patch", Config = "beetle", Match = "Rhino" },
+	{
+		Spawner = "Rhino Cave 1",
+		Field = "Blue Flower Field",
+		Config = "beetle",
+		MonsterType = "Rhino Beetle",
+		Match = "Rhino",
+	},
+	{
+		Spawner = "Rhino Bush",
+		Field = "Clover Field",
+		Config = "beetle",
+		MonsterType = "Rhino Beetle",
+		Match = "Rhino",
+	},
+	{
+		Spawner = "Rhino Cave 2",
+		Field = "Bamboo Field",
+		Config = "beetle",
+		MonsterType = "Rhino Beetle",
+		Match = "Rhino",
+	},
+	{
+		Spawner = "Rhino Cave 3",
+		Field = "Bamboo Field",
+		Config = "beetle",
+		MonsterType = "Rhino Beetle",
+		Match = "Rhino",
+	},
+	{
+		Spawner = "PineappleBeetle",
+		Field = "Pineapple Patch",
+		Config = "beetle",
+		MonsterType = "Rhino Beetle",
+		Match = "Rhino",
+	},
 
-	{ Spawner = "Spider Cave", Field = "Spider Field", Config = "spider", Match = "Spider" },
+	{ Spawner = "Spider Cave", Field = "Spider Field", Config = "spider", MonsterType = "Spider", Match = "Spider" },
 
-	{ Spawner = "PineappleMantis1", Field = "Pineapple Patch", Config = "mantis", Match = "Mantis" },
-	{ Spawner = "ForestMantis1", Field = "Pine Tree Forest", Config = "mantis", Match = "Mantis" },
-	{ Spawner = "ForestMantis2", Field = "Pine Tree Forest", Config = "mantis", Match = "Mantis" },
+	{
+		Spawner = "PineappleMantis1",
+		Field = "Pineapple Patch",
+		Config = "mantis",
+		MonsterType = "Mantis",
+		Match = "Mantis",
+	},
+	{
+		Spawner = "ForestMantis1",
+		Field = "Pine Tree Forest",
+		Config = "mantis",
+		MonsterType = "Mantis",
+		Match = "Mantis",
+	},
+	{
+		Spawner = "ForestMantis2",
+		Field = "Pine Tree Forest",
+		Config = "mantis",
+		MonsterType = "Mantis",
+		Match = "Mantis",
+	},
 
-	{ Spawner = "RoseBush", Field = "Rose Field", Config = "scorpion", Match = "Scorpion" },
-	{ Spawner = "RoseBush2", Field = "Rose Field", Config = "scorpion", Match = "Scorpion" },
+	{ Spawner = "RoseBush", Field = "Rose Field", Config = "scorpion", MonsterType = "Scorpion", Match = "Scorpion" },
+	{ Spawner = "RoseBush2", Field = "Rose Field", Config = "scorpion", MonsterType = "Scorpion", Match = "Scorpion" },
 
-	{ Spawner = "WerewolfCave", Field = "Cactus Field", Config = "werewolf", Match = "Werewolf" },
+	{
+		Spawner = "WerewolfCave",
+		Field = "Cactus Field",
+		Config = "werewolf",
+		MonsterType = "Werewolf",
+		Match = "Werewolf",
+	},
 }
 
 const CONFIG_KEYS = {
@@ -73,8 +161,46 @@ const APHID_TIMEOUT = 35
 local next_check = 0
 const retry_at: { [string]: number? } = {}
 
-const function kill_aphid(): boolean
-	if not StateConfig.aphid or not next(Items.Aphid) then
+const function get_quest_mobs(): ({ [string]: QuestMobNeed }, boolean)
+	const needed: { [string]: QuestMobNeed } = {}
+	local need_aphid = false
+
+	if not (StateConfig.quest_enabled and StateConfig.quest_mobs) then
+		return needed, false
+	end
+
+	Quests.Refresh()
+	for _, quest in StateQuests.Priority do
+		if quest.Type ~= "Mob" or not quest.MonsterType then
+			continue
+		end
+
+		const mtype = quest.MonsterType
+		if mtype == "Aphid" then
+			need_aphid = true
+		end
+
+		const existing = needed[mtype]
+		const entry: QuestMobNeed = if existing then existing else { Any = nil, Fields = {} }
+		needed[mtype] = entry
+
+		if quest.Field then
+			entry.Fields[quest.Field] = true
+		else
+			entry.Any = true
+		end
+	end
+
+	return needed, need_aphid
+end
+
+const function is_quest_mob_entry(entry: MobSpawner, needed: { [string]: QuestMobNeed }): boolean
+	const q = needed[entry.MonsterType]
+	return q ~= nil and (q.Any == true or q.Fields[entry.Field] == true)
+end
+
+const function kill_aphid(quest_aphid: boolean?): boolean
+	if not (StateConfig.aphid or quest_aphid) or not next(Items.Aphid) then
 		return false
 	end
 
@@ -116,7 +242,7 @@ const function kill_aphid(): boolean
 	while
 		State.Active
 		and StateConfig.autofarm
-		and StateConfig.aphid
+		and (StateConfig.aphid or quest_aphid)
 		and State.Humanoid.Health > 0
 		and not Context.Cancelled
 		and best_inst.Parent ~= nil
@@ -142,13 +268,16 @@ const function is_mob_enabled(key: MobConfigKey): boolean
 	return (StateConfig :: any)[key] == true
 end
 
-const function get_best_field(): (string?, { MobSpawner }?)
+const function get_best_field(quest_mobs: { [string]: QuestMobNeed }): (string?, { MobSpawner }?, boolean)
 	const now = os.clock()
 	const by_field: { [string]: { MobSpawner } } = {}
+	const field_has_quest: { [string]: boolean? } = {}
 
 	for _, entry in MOB_SPAWNERS do
+		const combat_on = is_mob_enabled(entry.Config)
+		const quest_on = is_quest_mob_entry(entry, quest_mobs)
 		if
-			not is_mob_enabled(entry.Config)
+			(not combat_on and not quest_on)
 			or now < (retry_at[entry.Spawner] or 0)
 			or not FieldNames[entry.Field]
 			or not FieldAvailable(entry.Field)
@@ -163,11 +292,15 @@ const function get_best_field(): (string?, { MobSpawner }?)
 			by_field[entry.Field] = group
 		end
 		table.insert(group, entry)
+		if quest_on then
+			field_has_quest[entry.Field] = true
+		end
 	end
 
 	const player_pos = State.Root.Position
 	local best_field: string?
 	local best_entries: { MobSpawner }?
+	local best_is_quest = false
 	local best_dist = math.huge
 
 	for field, entries in by_field do
@@ -176,15 +309,38 @@ const function get_best_field(): (string?, { MobSpawner }?)
 			continue
 		end
 
+		const is_quest = field_has_quest[field] == true
 		const d = DistanceSq(player_pos, zone.Position)
-		if d < best_dist then
+		if (is_quest and not best_is_quest) or (is_quest == best_is_quest and d < best_dist) then
 			best_field = field
 			best_entries = entries
+			best_is_quest = is_quest
 			best_dist = d
 		end
 	end
 
-	return best_field, best_entries
+	return best_field, best_entries, best_is_quest
+end
+
+const function get_spawner_trigger_pos(spawner_name: string, field_pos: Vector3, field_size: Vector3?): Vector3?
+	const spawners = workspace:FindFirstChild("MonsterSpawners")
+	const spawner = if spawners then spawners:FindFirstChild(spawner_name) else nil
+	if not spawner or not spawner:IsA("BasePart") then
+		return nil
+	end
+
+	const spos = spawner.Position
+	if not field_size then
+		return Vector3.new(spos.X, field_pos.Y, spos.Z)
+	end
+
+	const half_x = math.max(4, field_size.X * 0.45)
+	const half_z = math.max(4, field_size.Z * 0.45)
+	return Vector3.new(
+		math.clamp(spos.X, field_pos.X - half_x, field_pos.X + half_x),
+		field_pos.Y,
+		math.clamp(spos.Z, field_pos.Z - half_z, field_pos.Z + half_z)
+	)
 end
 
 const function find_alive_mob(entries: { MobSpawner }, field: string): Vector3?
@@ -232,7 +388,9 @@ const function count_ready(entries: { MobSpawner }): number
 end
 
 Manager.Add("mobs", function(_context)
-	if kill_aphid() then
+	const quest_mobs, quest_aphid = get_quest_mobs()
+
+	if kill_aphid(quest_aphid) then
 		return false
 	end
 
@@ -240,17 +398,18 @@ Manager.Add("mobs", function(_context)
 		return true
 	end
 
-	const field, entries = get_best_field()
+	const field, entries, is_quest = get_best_field(quest_mobs)
 	if not field or not entries then
 		next_check = os.clock() + CHECK_INTERVAL
 		return true
 	end
 
 	const console = assert(State.Console)
-	console.Status(true, "Killing mobs in", field)
+	console.Status(true, if is_quest then "Auto Quest: Killing mobs in" else "Killing mobs in", field)
 	SetField(field)
 
 	const field_pos = State.FieldPosition
+	const field_size = State.FieldSize
 	if not field_pos then
 		return true
 	end
@@ -266,10 +425,14 @@ Manager.Add("mobs", function(_context)
 	end
 
 	const initial_ready = count_ready(entries)
+	local prev_ready = initial_ready
 	const start_time = os.clock()
-	const end_time = start_time + FIGHT_TIMEOUT
+	local step_start = start_time
+	local end_time = start_time + FIGHT_TIMEOUT
 	local last_mob_pos: Vector3?
 	local saw_mob = false
+	local finished_for_quest = false
+	const visited_spawners: { [string]: number? } = {}
 
 	const options: Types.Context = {
 		SkipConvert = true,
@@ -285,27 +448,87 @@ Manager.Add("mobs", function(_context)
 		and not Context.Cancelled
 		and os.clock() < end_time
 	do
-		if StateConfig.aphid and next(Items.Aphid) then
-			kill_aphid()
+		if (StateConfig.aphid or quest_aphid) and next(Items.Aphid) then
+			kill_aphid(quest_aphid)
 			SetField(field)
+		end
+
+		const remaining_ready = count_ready(entries)
+		if remaining_ready < prev_ready then
+			prev_ready = remaining_ready
+			step_start = os.clock()
+			end_time = math.max(end_time, step_start + FIGHT_TIMEOUT)
+			saw_mob = false
+			table.clear(visited_spawners)
+
+			-- If hunting strictly for a quest, stop once the quest no longer needs any remaining mob here
+			if is_quest then
+				local any_still_wanted = false
+				Quests.Reset()
+				const updated_mobs = get_quest_mobs()
+				for _, entry in entries do
+					if
+						Combat.IsReady(entry.Spawner)
+						and (is_mob_enabled(entry.Config) or is_quest_mob_entry(entry, updated_mobs))
+					then
+						any_still_wanted = true
+						break
+					end
+				end
+
+				if not any_still_wanted then
+					finished_for_quest = true
+					break
+				end
+			end
 		end
 
 		const alive_pos = find_alive_mob(entries, field)
 		if alive_pos then
 			saw_mob = true
 			last_mob_pos = alive_pos
+			options.Origin = alive_pos
+			options.Range = 32
 			if StateConfig.avoid_mobs then
 				Manager.EnabledTasks.avoid_mobs = true
 			end
+		else
+			options.Origin = nil
+			options.Range = nil
 		end
 
-		const remaining_ready = count_ready(entries)
 		if remaining_ready == 0 and not alive_pos then
 			break
 		end
 
-		if not saw_mob and remaining_ready == initial_ready and os.clock() - start_time >= SPAWN_TIMEOUT then
+		if not saw_mob and os.clock() - step_start >= SPAWN_TIMEOUT then
 			break
+		end
+
+		-- When a spawner is still ready (e.g. RoseBush2 after RoseBush dies) and no mob is active yet,
+		-- step over toward that spawner inside the field so it reliably triggers and never gets skipped.
+		if not alive_pos and remaining_ready > 0 then
+			const now = os.clock()
+			local nudged = false
+			for _, entry in entries do
+				if Combat.IsReady(entry.Spawner) then
+					const last_visit = visited_spawners[entry.Spawner]
+					if not last_visit or now - last_visit >= 4 then
+						const trigger_pos = get_spawner_trigger_pos(entry.Spawner, field_pos, field_size)
+						visited_spawners[entry.Spawner] = now
+						if trigger_pos and DistanceSq(State.Root.Position, trigger_pos) > 36 then
+							FarmParticle(trigger_pos, 6)
+							nudged = true
+							break
+						end
+					end
+				end
+			end
+
+			if nudged then
+				Heartbeat:Wait()
+				continue
+			end
 		end
 
 		Farm(options)
@@ -317,7 +540,7 @@ Manager.Add("mobs", function(_context)
 		Combat.CollectLoot(last_mob_pos or field_pos, field, 35, 3.5)
 	end
 
-	if after_ready > 0 and State.Humanoid.Health > 0 and not Context.Cancelled then
+	if not finished_for_quest and after_ready > 0 and State.Humanoid.Health > 0 and not Context.Cancelled then
 		const until_time = os.clock() + RETRY_COOLDOWN
 		for _, entry in entries do
 			if Combat.IsReady(entry.Spawner) then
@@ -333,11 +556,13 @@ const function refresh()
 	table.clear(retry_at)
 	next_check = 0
 
-	local enabled = false
-	for _, key in CONFIG_KEYS do
-		if (StateConfig :: any)[key] then
-			enabled = true
-			break
+	local enabled = StateConfig.quest_enabled and StateConfig.quest_mobs
+	if not enabled then
+		for _, key in CONFIG_KEYS do
+			if (StateConfig :: any)[key] then
+				enabled = true
+				break
+			end
 		end
 	end
 
@@ -354,4 +579,6 @@ refresh()
 for _, key in CONFIG_KEYS do
 	Config.OnChange(key, refresh)
 end
+Config.Subscribe("quest_enabled", refresh)
+Config.Subscribe("quest_mobs", refresh)
 return nil
