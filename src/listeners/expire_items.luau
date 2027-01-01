@@ -37,6 +37,7 @@ Tasks.Add("items", function()
 
 	const flames = Items.Flame
 	const cog_saws = Items.CogSaw
+	const mech_shots = Items.MechShot
 
 	while true do
 		const now = clock()
@@ -111,6 +112,16 @@ Tasks.Add("items", function()
 
 			if remaining <= 0 then
 				cog_saws[data] = nil
+			else
+				nextwake = min(nextwake, remaining)
+			end
+		end
+
+		for data in mech_shots do
+			const remaining = data.End - now
+
+			if remaining <= 0 then
+				mech_shots[data] = nil
 			else
 				nextwake = min(nextwake, remaining)
 			end

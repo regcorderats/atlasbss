@@ -202,14 +202,11 @@ const function fight_rbc_mob(context: Types.Context, bucket_key: string, label: 
 			context.Origin = pos
 			context.Range = 25
 		else
-			-- Keep bees inside Cogmower's 28-stud AggroDist while skipping combat tokens & dodging freely
+			-- Keep bees inside Cogmower's 28-stud AggroDist while still allowing safe Precise targets & tokens
 			context.Origin = pos
 			context.Range = 26
 			context.CogAggro = true
 			context.CogAggroPos = pos
-			context.NoFarm = true
-			context.HasteOnly = true
-			context.IgnoreTokenLink = true
 			context.SkipFlower = true
 			context.SkipOverlap = true
 		end
@@ -349,6 +346,10 @@ Manager.Add("rbc", function(context)
 	RBC.RunDrives(data, challenge, round)
 	RBC.RunMaterials(data, round, challenge)
 
+	if StateConfig.rbc_precise and round >= StateConfig.rbc_precise_min then
+		Manager.EnabledTasks.precise_maintain = true
+	end
+
 	if StateConfig.rbc_gold_cog and round <= StateConfig.rbc_gold_cog_max and next(Items.GoldCog) then
 		if fight_rbc_mob(context, "GoldCog", "Golden Cogmower") then
 			return "farm"
@@ -410,10 +411,6 @@ Manager.Add("rbc", function(context)
 	if target_task.Type == "Collect Goo" and StateConfig.rbc_goo_method == "Gumdrops" then
 		context.Gumdrops = true
 		Manager.EnabledTasks.materials = true
-	end
-
-	if StateConfig.rbc_precise and round >= StateConfig.rbc_precise_min then
-		Manager.EnabledTasks.precise_maintain = true
 	end
 
 	const console = assert(State.Console)

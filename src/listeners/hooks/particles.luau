@@ -24,6 +24,7 @@ const Showers = Items.Shower
 const Lobs = Items.Lob
 const Bubbles = Items.Bubble
 const CogSaws = Items.CogSaw
+const MechShots = Items.MechShot
 const Flames = Items.Flame
 
 const CrabCoconuts = Items.CrabCoconut
@@ -205,6 +206,18 @@ const function on_event(name: string, t: unknown): ...unknown
 		}
 
 		CogSaws[cog_saw] = true
+	elseif name == "MechsquitoShot" then
+		const data = t :: Types.MechShotEventData
+		if typeof(data.Pos) == "Vector3" and type(data.HitTime) == "number" then
+			const dur = math.max(0.15, data.HitTime - server_time.Value)
+			const shot: Types.MechShotData = {
+				Pos = data.Pos,
+				End = clock() + dur + 0.15,
+				Radius = 11.5,
+			}
+
+			MechShots[shot] = true
+		end
 	elseif name == "FallingCoconut" then
 		const data = t :: Types.CoconutEventData
 		const radius = data.Radius or 10

@@ -69,9 +69,10 @@ const function find_precise_token(context: Types.Context): (Types.TokenBucket?, 
 		const dz = pos.Z - start_pos.Z
 		const distance = dx * dx + dz * dz
 
+		const range = if context.CogAggro and context.Range then math.max(context.Range, 40) else context.Range
 		if
 			best_dist and distance >= best_dist
-			or not CheckRange(pos, context.Origin, context.Range)
+			or not CheckRange(pos, context.Origin, range)
 			or context.Avoid and Hit(context.Avoid, start_pos, pos)
 		then
 			return
