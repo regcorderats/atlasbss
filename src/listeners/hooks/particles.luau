@@ -208,45 +208,49 @@ const function on_event(name: string, t: unknown): ...unknown
 		CogSaws[cog_saw] = true
 	elseif name == "FallingCoconut" then
 		const data = t :: Types.CoconutEventData
-		const radius = data.Radius
+		const radius = data.Radius or 10
 
-		if data.Target == Player or data.Combo then
-			if radius == 20 then
+		if not data.Friendly and (data.Target == nil or data.Target == Player) then
+			-- Hostile Coconut Crab falling coconut (BSS sends `Dur`, not `FallDuration`,
+			-- and scales the warning/damage disk to `Radius * 1.1`).
+			if radius >= 14 or FindField(data.Pos) == "Coconut Field" then
+				const dur = data.Dur or data.FallDuration or 2.6
 				CrabCoconuts[data.Pos] = {
 					Start = clock(),
-					End = clock() + data.FallDuration,
+					End = clock() + dur + 0.25,
+					Radius = radius * 1.1,
 				}
 
-				if State.Status == "farm" then
+				if State.Status == "farm" or Items.CocoCrab ~= nil then
 					Context.Cancelled2 = true
 				end
-			elseif radius == 13 and data.Friendly then
-				if data.Points and StateConfig.combo then
-					ComboCoconuts[data.Pos] = {
-						End = clock() + data.Dur,
-						Points = data.Points,
-					}
+			end
+		elseif data.Friendly and (data.Target == Player or data.Combo) and radius == 13 then
+			if data.Points and StateConfig.combo then
+				ComboCoconuts[data.Pos] = {
+					End = clock() + (data.Dur or 2.6),
+					Points = data.Points,
+				}
 
-					EnabledTasks.combo = true
-					if StateConfig.combo_field then
-						EnabledTasks.combo_field = true
-						CancelTask1("combo_field")
-					else
-						CancelTask2("combo")
-					end
-				elseif StateConfig.coconuts or StateConfig.convert_coconut_stand then
-					Coconuts[data.Pos] = {
-						Start = clock(),
-						End = clock() + data.Dur,
-					}
-
-					EnabledTasks.coconuts = true
-					CancelTask2("coconuts")
+				EnabledTasks.combo = true
+				if StateConfig.combo_field then
+					EnabledTasks.combo_field = true
+					CancelTask1("combo_field")
+				else
+					CancelTask2("combo")
 				end
+			elseif StateConfig.coconuts or StateConfig.convert_coconut_stand then
+				Coconuts[data.Pos] = {
+					Start = clock(),
+					End = clock() + (data.Dur or 2.6),
+				}
+
+				EnabledTasks.coconuts = true
+				CancelTask2("coconuts")
 			end
 		end
 
-		if radius ~= 20 and is_hidden(data.Combo and "Combo Coconuts" or "Coconuts") then
+		if data.Friendly and is_hidden(data.Combo and "Combo Coconuts" or "Coconuts") then
 			return
 		end
 	elseif name == "PrecisionPopUp" then

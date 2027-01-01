@@ -69,10 +69,10 @@ export type CogSawData = {
 export type CoconutEventData = {
 	read Target: Player?,
 	read Friendly: boolean?,
-	read Radius: number,
+	read Radius: number?,
 	read Pos: Vector3,
-	read FallDuration: number,
-	read Dur: number,
+	read FallDuration: number?,
+	read Dur: number?,
 
 	read Combo: boolean?,
 	read Points: number?,
@@ -81,6 +81,13 @@ export type CoconutEventData = {
 export type CoconutData = {
 	read Start: number,
 	read End: number,
+	Field: string?,
+}
+
+export type CrabCoconutData = {
+	read Start: number,
+	read End: number,
+	read Radius: number?,
 	Field: string?,
 }
 
@@ -142,7 +149,7 @@ export type ParticlesState = {
 	CogSaw: { [CogSawData]: boolean? },
 	Flame: { [Vector3]: FlameData? },
 
-	CrabCoconut: { [Vector3]: CoconutData? },
+	CrabCoconut: { [Vector3]: CrabCoconutData? },
 	ComboCoconut: { [Vector3]: ComboCoconutData? },
 	Coconut: { [Vector3]: CoconutData? },
 
