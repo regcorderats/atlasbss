@@ -30,6 +30,9 @@ const COGMOWER_RANGE_SQ = 78 * 78
 const COGMOWER_SWEEP_TIME = 0.75
 const COGMOWER_SWARM_DIST = 30
 const COGTURRET_AVOID_RADIUS = 10.5
+const COGTURRET_DANGER_DIST = 8.0
+const MECH_LOW_BODY_HEIGHT = 7.5
+const MECH_BODY_AVOID_RADIUS = 9.5
 const COGSAW_AVOID_RADIUS = 9.0
 const MECHSHOT_DANGER_WINDOW = 1.25
 const MECHSHOT_IMMINENT_WINDOW = 0.45
@@ -313,6 +316,7 @@ type StaticHazard = {
 	Pos: Vector3,
 	Part: BasePart?,
 	Radius: number,
+	DangerDist: number?,
 }
 
 type SawHazard = {
@@ -362,6 +366,10 @@ const function has_any_cog_threat(): boolean
 		or next(Items.PartyCog) ~= nil
 		or next(Items.CogTurret) ~= nil
 		or next(Items.PartyCogTurret) ~= nil
+		or next(Items.Mech) ~= nil
+		or next(Items.MegaMech) ~= nil
+		or next(Items.PartyMech) ~= nil
+		or next(Items.PartyMegaMech) ~= nil
 		or next(Items.CogSaw) ~= nil
 		or next(Items.MechShot) ~= nil
 end
@@ -542,6 +550,31 @@ const function collect_cog_threats(
 					Pos = pos,
 					Part = part,
 					Radius = COGTURRET_AVOID_RADIUS,
+					DangerDist = COGTURRET_DANGER_DIST,
+				})
+			end
+		end
+	end
+
+	-- Low-flying Mechsquitos / Mega Mechsquitos (swooping near ground within contact height)
+	if next(Items.Mech) or next(Items.MegaMech) or next(Items.PartyMech) or next(Items.PartyMegaMech) then
+		for _, bucket in { Items.Mech, Items.MegaMech, Items.PartyMech, Items.PartyMegaMech } do
+			for _, entry in bucket do
+				const entity, pos, part = unwrap_entity(entry)
+				if not entity or not pos then
+					continue
+				end
+				if math.abs(pos.Y - ground_y) > MECH_LOW_BODY_HEIGHT then
+					continue
+				end
+				if DistanceSq(pos, player_pos) > COGMOWER_RANGE_SQ and (not field or FindField(pos) ~= field) then
+					continue
+				end
+				table.insert(turrets, {
+					Pos = pos,
+					Part = part,
+					Radius = MECH_BODY_AVOID_RADIUS,
+					DangerDist = MECH_BODY_AVOID_RADIUS,
 				})
 			end
 		end
@@ -604,8 +637,43 @@ const function collect_active_precise(field: string?, now: number): { Vector3 }
 	return list
 end
 
-const function collect_other_field_hazards(player_pos: Vector3, ground_y: number, field: string?): { StaticHazard }
+const function collect_other_field_hazards(
+	player_pos: Vector3,
+	ground_y: number,
+	field: string?,
+	existing_avoid: Types.AvoidMap?
+): { StaticHazard }
 	const list: { StaticHazard } = {}
+
+	if existing_avoid then
+		for target, radius in existing_avoid do
+			if type(radius) ~= "number" or radius <= 0 then
+				continue
+			end
+			if typeof(target) == "Vector3" then
+				if math.abs(target.Y - ground_y) <= MAX_VERTICAL_DIFF and horiz_dist(target, player_pos) <= 90 then
+					table.insert(list, {
+						Pos = target,
+						Part = nil,
+						Radius = radius,
+					})
+				end
+			elseif typeof(target) == "Instance" and (target :: Instance):IsA("BasePart") then
+				const p = target :: BasePart
+				if
+					p.Parent
+					and math.abs(p.Position.Y - ground_y) <= MAX_VERTICAL_DIFF
+					and horiz_dist(p.Position, player_pos) <= 90
+				then
+					table.insert(list, {
+						Pos = p.Position,
+						Part = p,
+						Radius = radius,
+					})
+				end
+			end
+		end
+	end
 
 	for mob in Mobs do
 		if not mob.Parent or not mob:IsA("Model") then
@@ -712,6 +780,7 @@ end
 const function assess_cog_danger(
 	pos: Vector3,
 	cogs: { CogThreat },
+	turrets: { StaticHazard },
 	saws: { SawHazard },
 	shots: { ShotHazard },
 	bounds: Glide.EvadeBounds?,
@@ -777,6 +846,19 @@ const function assess_cog_danger(
 					cog_imminent = true
 					urgent_escape = true
 				end
+			end
+		end
+	end
+
+	for _, h in turrets do
+		const d_limit = h.DangerDist
+		if d_limit then
+			const td = horiz_dist(pos, h.Pos)
+			if td < d_limit then
+				in_entry = true
+				in_exit = true
+			elseif td < d_limit + 2.0 then
+				in_exit = true
 			end
 		end
 	end
@@ -1136,12 +1218,12 @@ const function evade_cogmowers(
 		const now = os.clock()
 		const pos = root.Position
 		const cogs, turrets, saws, shots = collect_cog_threats(pos, bounds.GroundY, bounds.Field, now)
-		if #cogs == 0 and #saws == 0 and #shots == 0 then
+		if #cogs == 0 and #turrets == 0 and #saws == 0 and #shots == 0 then
 			break
 		end
 
 		const in_entry, in_exit, min_cog_dist, cog_imminent, urgent_escape =
-			assess_cog_danger(pos, cogs, saws, shots, bounds, keep_aggro)
+			assess_cog_danger(pos, cogs, turrets, saws, shots, bounds, keep_aggro)
 		if not in_exit then
 			break
 		end
@@ -1149,7 +1231,7 @@ const function evade_cogmowers(
 		const aggro_cog = if keep_aggro then pick_aggro_cog(cogs, pos, preferred_pos) else nil
 
 		if now >= next_recalc or horiz_dist(pos, ground_pos) < 2.5 then
-			const others = collect_other_field_hazards(pos, bounds.GroundY, bounds.Field)
+			const others = collect_other_field_hazards(pos, bounds.GroundY, bounds.Field, context.Avoid)
 			const precise_list = collect_active_precise(bounds.Field, now)
 			ground_pos, ground_score = find_best_cog_safe_point(
 				pos,
@@ -1203,16 +1285,16 @@ const function evade_cogmowers(
 				next_glide_try = now + 0.55
 				const g_res = Glide.GlideEvade(glide_pos, bounds, function(cur_pos: Vector3): boolean
 					const tnow = os.clock()
-					const tc, _, ts, tsh = collect_cog_threats(cur_pos, bounds.GroundY, bounds.Field, tnow)
-					const d_entry = assess_cog_danger(cur_pos, tc, ts, tsh, bounds, keep_aggro)
+					const tc, tt, ts, tsh = collect_cog_threats(cur_pos, bounds.GroundY, bounds.Field, tnow)
+					const d_entry = assess_cog_danger(cur_pos, tc, tt, ts, tsh, bounds, keep_aggro)
 					return d_entry
 				end, function(cur_pos: Vector3): Vector3?
 					const tnow = os.clock()
 					const tc, tt, ts, tsh = collect_cog_threats(cur_pos, bounds.GroundY, bounds.Field, tnow)
-					if #tc == 0 and #ts == 0 and #tsh == 0 then
+					if #tc == 0 and #tt == 0 and #ts == 0 and #tsh == 0 then
 						return nil
 					end
-					const tothers = collect_other_field_hazards(cur_pos, bounds.GroundY, bounds.Field)
+					const tothers = collect_other_field_hazards(cur_pos, bounds.GroundY, bounds.Field, context.Avoid)
 					const tprec = collect_active_precise(bounds.Field, tnow)
 					const taggro = if keep_aggro then pick_aggro_cog(tc, cur_pos, preferred_pos) else nil
 					const best_p, _, best_m = find_best_cog_safe_point(
@@ -1292,7 +1374,7 @@ const function reengage_cogmower(context: Types.Context, bounds: Glide.EvadeBoun
 			break
 		end
 
-		const in_entry = assess_cog_danger(pos, cogs, saws, shots, bounds, true)
+		const in_entry = assess_cog_danger(pos, cogs, turrets, saws, shots, bounds, true)
 		if in_entry then
 			return evade_cogmowers(context, bounds, true, aggro_cog.Pos)
 		end
@@ -1303,7 +1385,7 @@ const function reengage_cogmower(context: Types.Context, bounds: Glide.EvadeBoun
 		end
 
 		if now >= next_recalc or horiz_dist(pos, target_pos) < 2.5 then
-			const others = collect_other_field_hazards(pos, bounds.GroundY, bounds.Field)
+			const others = collect_other_field_hazards(pos, bounds.GroundY, bounds.Field, context.Avoid)
 			const precise_list = collect_active_precise(bounds.Field, now)
 			local margin: number
 			target_pos, _, margin = find_best_cog_safe_point(
@@ -1361,15 +1443,17 @@ Listeners.Add(
 		const field_pos = State.FieldPosition
 		const ground_y = if field_pos then field_pos.Y else player_pos.Y
 
-		-- Real-time multi-Cogmower, CogSaw & MechsquitoShot watchdog: abort token/farm tasks on danger
-		if StateConfig.avoid_mobs and has_any_cog_threat() then
-			const cogs, _, saws, shots = collect_cog_threats(player_pos, ground_y, State.FieldName, now)
-			if #cogs > 0 or #saws > 0 or #shots > 0 then
+		-- Real-time multi-Cogmower, CogSaw, MechsquitoShot & low Mechsquito watchdog
+		const t1 = State.Task1
+		const isolated_arena = t1 ~= nil and (t1.Name == "crab" or t1.Name == "ant_challenge")
+		if StateConfig.avoid_mobs and not isolated_arena and has_any_cog_threat() then
+			const cogs, turrets, saws, shots = collect_cog_threats(player_pos, ground_y, State.FieldName, now)
+			if #cogs > 0 or #turrets > 0 or #saws > 0 or #shots > 0 then
 				const keep_aggro = State.Context.CogAggro == true
 				const jump_dist = if keep_aggro then COMBAT_JUMP_DIST else ROAM_JUMP_DIST
 				const bounds = get_evade_bounds(player_pos)
 				const in_entry, _, min_cog_dist, cog_imminent =
-					assess_cog_danger(player_pos, cogs, saws, shots, bounds, keep_aggro)
+					assess_cog_danger(player_pos, cogs, turrets, saws, shots, bounds, keep_aggro)
 				if in_entry then
 					const t2 = State.Task2
 					if t2 and t2.Name ~= "avoid_mobs" then
@@ -1421,7 +1505,15 @@ Manager.Add("avoid_mobs", function(context)
 		return true
 	end
 
-	const has_cogs = has_any_cog_threat()
+	const t1 = State.Task1
+	const isolated_arena = t1 ~= nil and (t1.Name == "crab" or t1.Name == "ant_challenge")
+	const skip_regular = context.SkipAvoidMobs == true
+	const has_cogs = not isolated_arena and has_any_cog_threat()
+
+	if skip_regular and not has_cogs then
+		return true
+	end
+
 	if not next(Mobs) and not next(Items.Aphid) and not has_cogs then
 		return true
 	end
@@ -1444,8 +1536,8 @@ Manager.Add("avoid_mobs", function(context)
 		const aggro_cog = if keep_aggro then pick_aggro_cog(cogs, player_pos, preferred_pos) else nil
 		const bounds = get_evade_bounds(player_pos)
 
-		if (#cogs > 0 or #saws > 0 or #shots > 0) and bounds then
-			const in_entry = assess_cog_danger(player_pos, cogs, saws, shots, bounds, keep_aggro)
+		if (#cogs > 0 or #turrets > 0 or #saws > 0 or #shots > 0) and bounds then
+			const in_entry = assess_cog_danger(player_pos, cogs, turrets, saws, shots, bounds, keep_aggro)
 			if in_entry then
 				evade_cogmowers(context, bounds, keep_aggro, if aggro_cog then aggro_cog.Pos else preferred_pos)
 				return false
@@ -1545,68 +1637,70 @@ Manager.Add("avoid_mobs", function(context)
 		if keep_aggro and aggro_cog then
 			context.Origin = aggro_cog.Pos
 			context.Range = COGMOWER_AGGRO_MAX
-		elseif #cogs > 0 then
+		elseif #cogs > 0 and not skip_regular then
 			context.Origin = nil
 			context.Range = nil
 		end
 	end
 
-	for mob in Mobs do
-		if not mob.Parent or not mob:IsA("Model") then
-			continue
-		end
-
-		const profile = get_profile(mob.Name, false)
-		if not profile or profile.AvoidRadius <= 0 then
-			continue
-		end
-
-		if profile.RequireTarget then
-			const target = mob:FindFirstChild("Target")
-			if not target or not target:IsA("ObjectValue") or target.Value ~= Player then
+	if not skip_regular then
+		for mob in Mobs do
+			if not mob.Parent or not mob:IsA("Model") then
 				continue
 			end
-		end
 
-		const mob_root = mob:FindFirstChild("HumanoidRootPart")
-		if not mob_root or not mob_root:IsA("BasePart") then
-			continue
-		end
-
-		const mob_pos = mob_root.Position
-		if math.abs(mob_pos.Y - ground_y) > MAX_VERTICAL_DIFF then
-			continue
-		end
-
-		const dist_sq = DistanceSq(mob_pos, player_pos)
-		if dist_sq > MAX_CHASE_DIST_SQ and FindField(mob_pos) ~= field then
-			continue
-		end
-
-		if profile.Heavy then
-			has_heavy = true
-		end
-
-		const map = avoid or {}
-		avoid = map
-		map[mob_root] = profile.AvoidRadius
-	end
-
-	if not Manager.EnabledTasks.avoid_aphid then
-		for aphid, data in Items.Aphid do
-			if not aphid.Parent or not data.Root.Parent or data.Field ~= field then
+			const profile = get_profile(mob.Name, false)
+			if not profile or profile.AvoidRadius <= 0 then
 				continue
+			end
+
+			if profile.RequireTarget then
+				const target = mob:FindFirstChild("Target")
+				if not target or not target:IsA("ObjectValue") or target.Value ~= Player then
+					continue
+				end
+			end
+
+			const mob_root = mob:FindFirstChild("HumanoidRootPart")
+			if not mob_root or not mob_root:IsA("BasePart") then
+				continue
+			end
+
+			const mob_pos = mob_root.Position
+			if math.abs(mob_pos.Y - ground_y) > MAX_VERTICAL_DIFF then
+				continue
+			end
+
+			const dist_sq = DistanceSq(mob_pos, player_pos)
+			if dist_sq > MAX_CHASE_DIST_SQ and FindField(mob_pos) ~= field then
+				continue
+			end
+
+			if profile.Heavy then
+				has_heavy = true
 			end
 
 			const map = avoid or {}
 			avoid = map
-			map[data.Root] = APHID_AVOID_RADIUS
+			map[mob_root] = profile.AvoidRadius
+		end
+
+		if not Manager.EnabledTasks.avoid_aphid then
+			for aphid, data in Items.Aphid do
+				if not aphid.Parent or not data.Root.Parent or data.Field ~= field then
+					continue
+				end
+
+				const map = avoid or {}
+				avoid = map
+				map[data.Root] = APHID_AVOID_RADIUS
+			end
 		end
 	end
 
 	if avoid then
 		context.Avoid = avoid
-		if has_heavy then
+		if has_heavy and not skip_regular then
 			const keep_gumdrops = has_cog_in_field and context.Gumdrops == true
 			AvoidContext(context)
 			if keep_gumdrops then
@@ -1616,7 +1710,7 @@ Manager.Add("avoid_mobs", function(context)
 	end
 
 	return true
-end, { "NoField", "SkipAvoidMobs" })
+end, { "NoField" })
 
 Manager.EnabledTasks.avoid_mobs = StateConfig.avoid_mobs or nil
 return nil
