@@ -94,7 +94,42 @@ Manager.Add("precise", function(context)
 		const end_time = os.clock() + 4.5
 
 		while nearest and os.clock() < end_time do
-			if not FarmParticle(nearest, 3, Bucket, id, nil, true) then
+			-- Look ahead to the next untouched target in this bee's group so FarmParticle
+			-- glides smoothly out of this disk toward the next target without braking.
+			local lookahead: Vector3?
+			local lookahead_dist: number?
+			local group_total = 0
+
+			for i, instance in Bucket do
+				const same_group = target_group == nil or (Group[i] or i) == target_group
+				if not same_group then
+					continue
+				end
+
+				group_total += 1
+
+				if
+					i ~= id
+					and not instance.Touched
+					and instance.Field == field
+					and not Collected[i]
+					and not (context.Avoid and Hit(context.Avoid, nearest, instance.Position))
+				then
+					const dx = instance.Position.X - nearest.X
+					const dz = instance.Position.Z - nearest.Z
+					const d = dx * dx + dz * dz
+					if not lookahead_dist or d < lookahead_dist then
+						lookahead = instance.Position
+						lookahead_dist = d
+					end
+				end
+			end
+
+			convert = StateConfig.convert_precise_stand
+				and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
+			const stay_in_disk = lookahead == nil and convert and group_total > 2
+
+			if not FarmParticle(nearest, 3, Bucket, id, nil, true, nil, nil, lookahead, stay_in_disk) then
 				return false
 			end
 

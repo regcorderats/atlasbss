@@ -1,4 +1,5 @@
 const Types = require("@s/types")
+const Manager = require("@s/core/manager")
 const Items = require("@s/listeners/state").Items
 
 const State = require("@s/state")
@@ -165,6 +166,12 @@ const CLOUD_BOOSTS = {
 	"Cloud Boost+",
 }
 
+const DISK_ENTER_SQ = 4.0 * 4.0
+const CENTER_PASS_SQ = 2.2 * 2.2
+const EXIT_HOLD_SQ = 3.5 * 3.5
+const PRECISE_MIN_DWELL = 0.11
+const PRECISE_MAX_HOLD = 0.16
+
 const function FarmParticle<K, V>(
 	target: Vector3 | BasePart,
 	range: number,
@@ -173,18 +180,20 @@ const function FarmParticle<K, V>(
 	remove: boolean?,
 	collect: boolean?,
 	moving: boolean?,
-	cloud: boolean?
+	cloud: boolean?,
+	next_pos: Vector3?,
+	stay_in_disk: boolean?
 ): boolean
 	const root = State.Root
 	const humanoid = State.Humanoid
 
 	const range_sq = range * range
-	const disk_sq = math.max(range_sq, 4.25 * 4.25)
 	const start = os.clock()
 
 	local last, walking = root.Position, nil
 	local stuck = 0
 	local near_since: number? = nil
+	local passed_center = false
 
 	while true do
 		if Context.Cancelled or Context.Cancelled2 or bucket and id and not bucket[id] then
@@ -198,7 +207,76 @@ const function FarmParticle<K, V>(
 		const dz = pos.Z - player_pos.Z
 		const distance = dx * dx + dz * dz
 
-		if distance < range_sq or (collect and near_since ~= nil and distance <= disk_sq) then
+		if collect and id then
+			const entry = if bucket then (bucket :: any)[id] else nil
+			if entry and entry.Touched then
+				Items.PreciseCollected[id] = true
+				return true
+			end
+
+			if distance <= DISK_ENTER_SQ then
+				const now = os.clock()
+				const enter = near_since or now
+				near_since = enter
+
+				if distance <= CENTER_PASS_SQ then
+					passed_center = true
+				end
+
+				const dwell = now - enter
+				if (passed_center and dwell >= PRECISE_MIN_DWELL) or dwell >= PRECISE_MAX_HOLD then
+					Items.PreciseCollected[id] = true
+
+					if entry and not entry.Touched and type(id) == "number" then
+						const target_id = id
+						task.delay(0.45, function()
+							const cur = Items.Precise[target_id]
+							if cur and not cur.Touched and Items.PreciseCollected[target_id] then
+								Items.PreciseCollected[target_id] = nil
+								const t2 = State.Task2
+								if not t2 or (t2.Name ~= "precise" and t2.Name ~= "precise_maintain") then
+									Manager.CancelTask2("precise_maintain")
+								end
+							end
+						end)
+					end
+
+					return true
+				end
+
+				if passed_center then
+					if stay_in_disk then
+						humanoid:Move(Vector3.zero, false)
+					elseif next_pos and distance <= EXIT_HOLD_SQ then
+						const ndx = next_pos.X - player_pos.X
+						const ndz = next_pos.Z - player_pos.Z
+						if ndx * ndx + ndz * ndz > 1 then
+							humanoid:Move(Vector3.new(ndx, 0, ndz).Unit, false)
+						else
+							humanoid:Move(Vector3.zero, false)
+						end
+					elseif not next_pos and distance <= EXIT_HOLD_SQ then
+						const vel = root.AssemblyLinearVelocity
+						const h_vel = Vector3.new(vel.X, 0, vel.Z)
+						if h_vel.Magnitude > 2 then
+							humanoid:Move(h_vel.Unit, false)
+						else
+							humanoid:Move(Vector3.zero, false)
+						end
+					else
+						humanoid:Move(Vector3.zero, false)
+					end
+				else
+					humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+				end
+
+				RunService.PreRender:Wait()
+				continue
+			else
+				near_since = nil
+				passed_center = false
+			end
+		elseif distance < range_sq then
 			if cloud then
 				const now = workspace:GetServerTimeNow()
 				for _, v in CLOUD_BOOSTS do
@@ -214,29 +292,6 @@ const function FarmParticle<K, V>(
 					RunService.Heartbeat:Wait()
 					continue
 				end
-			elseif collect and id then
-				const entry = if bucket then (bucket :: any)[id] else nil
-				if entry and entry.Touched then
-					Items.PreciseCollected[id] = true
-					return true
-				end
-
-				const now = os.clock()
-				const since = near_since or now
-				near_since = since
-
-				if now - since >= 0.18 then
-					Items.PreciseCollected[id] = true
-					return true
-				end
-
-				if distance > 4 then
-					humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
-				else
-					humanoid:Move(Vector3.zero, false)
-				end
-				RunService.PreRender:Wait()
-				continue
 			elseif remove and bucket and id then
 				const dy = if pos.Y ~= 0 then math.abs(player_pos.Y - pos.Y) else 0
 				if dy > 4.2 then
