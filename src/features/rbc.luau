@@ -1124,48 +1124,58 @@ end
 
 const DRIVE_BUY_ORDER = { "Glitched", "Red", "Blue", "White" }
 
-const function get_drive_shop_pos(): Vector3
-	const fallback = Shops.DigitalBeeShop
+const function is_point_in_part(pos: Vector3, part: BasePart): boolean
+	const rel = part.CFrame:PointToObjectSpace(pos)
+	const half = part.Size * 0.5
+	return math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z
+end
+
+const function get_drive_shop_terrain(): BasePart?
 	const shops_folder = workspace:FindFirstChild("Shops")
 	if not shops_folder then
-		return fallback
+		return nil
 	end
 
-	local best_pos = fallback
-	local best_dist = 20
-
-	for _, shop in shops_folder:GetChildren() do
-		local part: BasePart? = nil
-		const floor = shop:FindFirstChild("Floor")
-		if floor and floor:IsA("ObjectValue") then
-			const floor_val = floor.Value
-			if floor_val and floor_val:IsA("BasePart") then
-				part = floor_val
-			end
-		end
-
-		if not part then
-			const terrain = shop:FindFirstChild("Terrain")
-			if terrain and terrain:IsA("ObjectValue") then
-				const terrain_val = terrain.Value
-				if terrain_val and terrain_val:IsA("BasePart") then
-					part = terrain_val
-				end
-			elseif terrain and terrain:IsA("BasePart") then
-				part = terrain
-			end
-		end
-
-		if part then
-			const dist = (part.Position - fallback).Magnitude
-			if dist < best_dist then
-				best_dist = dist
-				best_pos = Vector3.new(part.Position.X, part.Position.Y + part.Size.Y * 0.5 + 3, part.Position.Z)
+	const rbc_shop = shops_folder:FindFirstChild("RoboBearChallenge")
+	if rbc_shop then
+		const terrain: Instance? = rbc_shop:FindFirstChild("Terrain")
+		if terrain and terrain:IsA("BasePart") then
+			return terrain
+		elseif terrain and terrain:IsA("ObjectValue") then
+			const terrain_val = terrain.Value
+			if terrain_val and terrain_val:IsA("BasePart") then
+				return terrain_val
 			end
 		end
 	end
 
-	return best_pos
+	return nil
+end
+
+const function get_drive_shop_pos(): (Vector3, BasePart?)
+	const fallback = Shops.DigitalBeeShop
+	const terrain = get_drive_shop_terrain()
+	if not terrain then
+		return fallback, nil
+	end
+
+	-- RoboBearChallenge.Terrain is a 3D bounding volume (not a thin Floor pad).
+	-- Prefer Shops.DigitalBeeShop when inside Terrain so we stay on the walkable alcove floor.
+	if is_point_in_part(fallback, terrain) then
+		return fallback, terrain
+	end
+
+	const rel = terrain.CFrame:PointToObjectSpace(fallback)
+	const half = terrain.Size * 0.5
+	const mx = math.min(1.5, half.X * 0.5)
+	const my = math.min(1, half.Y * 0.5)
+	const mz = math.min(1.5, half.Z * 0.5)
+	const clamped = Vector3.new(
+		math.clamp(rel.X, -half.X + mx, half.X - mx),
+		math.clamp(rel.Y, -half.Y + my, half.Y - my),
+		math.clamp(rel.Z, -half.Z + mz, half.Z - mz)
+	)
+	return terrain.CFrame:PointToWorldSpace(clamped), terrain
 end
 
 const function can_afford_drive_item(item: any, data: Types.ClientStatCache): boolean
@@ -1228,7 +1238,7 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 	const console = assert(State.Console)
 	console.Status(true, "Buying RBC Drives")
 
-	const shop_pos = get_drive_shop_pos()
+	const shop_pos, shop_terrain = get_drive_shop_pos()
 	if not Movement.Move(shop_pos, "Digital Bee Shop", nil, true) then
 		if context.Cancelled then
 			return false
@@ -1240,11 +1250,17 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 	end
 
 	const humanoid, root = State.Humanoid, State.Root
-	-- Movement.Move accepts up to 9 studs away; step tightly onto the alcove floor so server shop-bounds check passes
-	if (root.Position - shop_pos).Magnitude > 2.5 then
-		Walk.WalkTo(humanoid, root, shop_pos, 2.5, false)
+	-- Movement.Move accepts up to 9 studs away; step into RoboBearChallenge.Terrain if outside it
+	const outside_shop = if shop_terrain
+		then not is_point_in_part(root.Position, shop_terrain)
+		else (root.Position - shop_pos).Magnitude > 2.5
+	if outside_shop then
+		Walk.WalkTo(humanoid, root, shop_pos, 2, false)
 		humanoid:Move(Vector3.zero, false)
 	end
+
+	-- Let server receive our updated alcove position before calling ItemPackageEvent
+	task.wait(0.25)
 
 	local purchased_any = false
 	local failed_purchase = false
@@ -1273,12 +1289,15 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 		if (not ok_call or not bought) and not context.Cancelled then
 			Walk.WalkTo(humanoid, root, shop_pos, 1.5, false)
 			humanoid:Move(Vector3.zero, false)
-			task.wait(0.2)
+			task.wait(0.25)
 			ok_call, bought = pcall(Remotes.Event.ItemPackageEvent, "Purchase", pack)
 		end
 
 		if not ok_call or not bought then
 			Remotes.RefreshStat("Eggs")
+			Remotes.RefreshStat("Totals")
+			const in_shop = if shop_terrain then is_point_in_part(root.Position, shop_terrain) else true
+			console.Warn(`Drive purchase rejected ({entry.Color}, in_shop={in_shop}), backing off before retry`)
 			failed_purchase = true
 			break
 		end
@@ -1291,6 +1310,7 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 		if (Remotes.Cache().Eggs[entry.EggKey] or 0) == before then
 			Remotes.RefreshStat("Eggs")
 			if (Remotes.Cache().Eggs[entry.EggKey] or 0) == before then
+				console.Warn(`Drive count did not increase after buying {entry.Color}, backing off before retry`)
 				failed_purchase = true
 				break
 			end
@@ -1300,7 +1320,6 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 	if failed_purchase then
 		drive_buy_failures += 1
 		drive_buy_cooldown_until = os.clock() + math.min(30 * 2 ^ (drive_buy_failures - 1), 180)
-		console.Warn("Drive purchase did not complete, backing off before retry")
 	elseif purchased_any then
 		drive_buy_failures = 0
 		drive_buy_cooldown_until = 0
