@@ -36,6 +36,22 @@ return UI.Tab("Settings", Utils.SettingsIcon, {
 		UI.Button("Join Private Server", "private_server_join"),
 	}, { Enabled_D = true }),
 
+	UI.Folder("Server Hop", {
+		UI.Dropdown("Hop Mode", "server_hop_mode", {
+			"Low Players & Smooth",
+			"Lowest Ping",
+			"Random Public",
+		}, "Low Players & Smooth"),
+		UI.Slider("Max Players", "server_hop_max_players", 1, 5, 2, {
+			Tooltip = "Prefer public servers with at most this many players (fewer bees = less server lag).",
+		}),
+		UI.Switch("Auto Execute Atlas After Hop", "server_hop_auto_exec", true, {
+			Tooltip = "Queues Atlas to automatically reload in the new server via queue_on_teleport.",
+		}),
+		UI.Button("Server Hop Now", "server_hop_now"),
+		UI.Button("Clear Hop History", "server_hop_clear"),
+	}, { Enabled_D = true }),
+
 	UI.Folder("User Interface", {
 		UI.Switch("Slider Text Boxes", "slider_text_boxes", false),
 		UI.Switch("Mobile Toggle Button", "mobile_toggle", false),

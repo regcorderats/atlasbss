@@ -15,8 +15,11 @@ const Mask = require("@s/services").ReplicatedStorage.LocalBees
 
 const Websocket = require("@s/integrations/websocket")
 const RBCMobsToggle = require("@s/listeners/hooks/rbc_mobs")
+const ServerHop = require("@s/features/server_hop")
 
 OnChange("enable_websocket", Websocket.Connect)
+OnChange("server_hop_now", ServerHop.Hop)
+OnChange("server_hop_clear", ServerHop.ClearHistory)
 
 OnChange("color", function(value)
 	if type(value) == "string" then
