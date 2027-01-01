@@ -15,6 +15,7 @@ const AddListLayout = Utils.AddListLayout
 const CreateBarButton = require("@s/library/elements/button_bar")
 const CreateNotification = require("@s/library/features/notification")
 const CreateConsole = require("@s/library/features/console")
+const CreateTracker = require("@s/library/features/tracker")
 const CreateSearch = require("@s/library/features/search")
 const CreateMobileToggle = require("@s/library/features/mobile_toggle")
 
@@ -113,6 +114,11 @@ return function(title_text: string): Types.UI
 	const console_btn = CreateBarButton(title_bar, "Console", UDim2.new(1, -90, 0.1, 0))
 	console_btn.Activated:Connect(console.Toggle)
 	State.Console = console
+
+	const tracker = CreateTracker(screen, main)
+	const tracker_btn = CreateBarButton(title_bar, "Tracker", UDim2.new(1, -220, 0.1, 0))
+	tracker_btn.Activated:Connect(tracker.Toggle)
+	State.Tracker = tracker
 
 	-- stylua: ignore
 	Listeners.Add("keybinds", UserInputService.InputBegan:Connect(function(input: InputObject)

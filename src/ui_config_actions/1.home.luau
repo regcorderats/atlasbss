@@ -7,4 +7,10 @@ OnChange("discord_copy", function()
 	setclipboard("discord.gg/KevBAZ3SE9")
 end)
 
+OnChange("tracker_open", function()
+	if State.Tracker then
+		State.Tracker.Toggle()
+	end
+end)
+
 return nil

@@ -9,6 +9,9 @@ return UI.Tab("Webhook", "rbxassetid://10723426722", {
 	}, { Enabled = true }),
 
 	UI.Folder("Webhook Settings", {
+		UI.Switch("Send Status Card (Game Icons)", "webhook_status_card", true),
+		UI.Switch("Send Bee Honey Tracker", "webhook_bee_tracker", true),
+		UI.Switch("Send Combo Triggers", "webhook_combo_tracker", true),
 		UI.Switch("Send Balloon Pollen", "webhook_balloon", true),
 		UI.Switch("Send Nectars", "webhook_nectars", true),
 		UI.Switch("Send Planters", "webhook_planters", true),

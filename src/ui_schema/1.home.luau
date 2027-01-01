@@ -8,6 +8,7 @@ return UI.Tab("Home", "rbxassetid://10723415903", {
 		UI.Label("Honey Per Hour: 0?", "honey_per_hour"),
 		UI.Label("Honey Last Hour: 0?", "honey_last_hour"),
 		UI.Button("Reset stats", "reset_stats"),
+		UI.Button("Open Honey & Combo Tracker", "tracker_open"),
 	}, { Enabled = true }),
 
 	UI.Folder("Credits", {

@@ -128,6 +128,7 @@ export type State = {
 	RoboBearPendingUntil: number?,
 
 	Console: Types.Console?,
+	Tracker: Types.TrackerWindow?,
 	Notify: Types.Notify?,
 }
 

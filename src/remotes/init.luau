@@ -238,7 +238,7 @@ return {
 	QuestData = debug.getupvalue(Quests.Get, 1) :: Types.Quests,
 	QuestsModule = Quests :: any,
 
-	--for rbc & webhook
+	--for rbc, tracker & webhook
 	RoboBearConstants = require(ReplicatedStorage.RoboBearChallengeConstants) :: any,
 	RBCUpgrades = require(ReplicatedStorage.RBCUpgrades) :: any,
 	BeeTypes = require(ReplicatedStorage.BeeTypes) :: any,
@@ -248,6 +248,11 @@ return {
 	RoboBearGui = require(ReplicatedStorage.Gui.RoboBearGui) :: any,
 	MusicPlayer = require(ReplicatedStorage.MusicPlayer) :: any,
 	Amulets = require(ReplicatedStorage.Amulets) :: any,
+	HiveCombos = require(ReplicatedStorage.HiveCombos) :: any,
+	BuffsModule = require(ReplicatedStorage.Buffs) :: any,
+	NectarTypes = require(ReplicatedStorage.NectarTypes) :: any,
+	PlayerAbilities = require(ReplicatedStorage.PlayerAbilities) :: any,
+	PassiveTileFolder = ReplicatedStorage.Gui.TileDisplay.PassiveTile :: Instance,
 
 	GetNextEventPhase = GetNextEventPhase,
 	ResolveOverrideEvent = ResolveOverrideEvent,

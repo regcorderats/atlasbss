@@ -1,0 +1,1268 @@
+-- Live Bee Honey Estimator & All-Combo Trigger Tracker
+-- Tracks:
+--   1. Estimated Honey contribution per Bee Type (and per non-bee Source/Effect)
+--      from ServerItemPackEvent (Pollen RawAmount/Amount/Converted + Bag-Convert distribution + Direct Honey)
+--   2. ALL active Hive Combos (with automatic condition-trigger counting from buffs/tokens/FX/pollen/alerts)
+--   3. ALL Gear/SSA/RBC Passives & Combos (exact trigger count, progress, cooldown via PlayerAbilityEvent)
+
+const Services = require("@s/services")
+const Player = Services.LocalPlayer
+const Remotes = require("@s/remotes")
+const Format = require("@s/utils/format")
+const FormatNum = Format.FormatNum
+const FormatTime = Format.FormatTime
+
+export type HoneyEntry = {
+	Key: string, -- Bee name (e.g. "Precise") or Source name (e.g. "Flame", "Tool")
+	Label: string, -- Display label (e.g. "Precise Bee", "Flame")
+	Kind: "Bee" | "Source",
+	RawPollen: number,
+	BagPollen: number,
+	InstantHoney: number,
+	ConvertedBagHoney: number,
+	DirectHoney: number,
+	Hits: number,
+	Crits: number,
+	SuperCrits: number,
+}
+
+export type HoneyRow = {
+	Key: string,
+	Label: string,
+	Kind: "Bee" | "Source",
+	BeeCount: number,
+	GiftedCount: number,
+	EstimatedHoney: number,
+	AvgPerBee: number,
+	SharePct: number,
+	RawPollen: number,
+	InstantHoney: number,
+	ConvertedBagHoney: number,
+	DirectHoney: number,
+	Hits: number,
+	Crits: number,
+	SuperCrits: number,
+}
+
+export type HiveComboRow = {
+	Name: string,
+	DisplayName: string,
+	Color: Color3,
+	IsConditional: boolean,
+	ConditionLabel: string,
+	Triggers: number,
+	RatePerMin: number,
+	LastTriggered: number?,
+	Description: string,
+}
+
+export type PassiveComboRow = {
+	Name: string,
+	Triggers: number,
+	Progress: number,
+	MaxProgress: number,
+	CooldownRem: number,
+	RatePerHr: number,
+	LastTriggered: number?,
+}
+
+export type TrackerSnapshot = {
+	Paused: boolean,
+	Elapsed: number,
+	SessionHoney: number,
+	TotalEstimatedHoney: number,
+	TotalRawPollen: number,
+	TotalInstantHoney: number,
+	TotalConvertedBagHoney: number,
+	TotalDirectHoney: number,
+	Bees: { HoneyRow },
+	Sources: { HoneyRow },
+	All: { HoneyRow },
+	HiveCombos: { HiveComboRow },
+	Passives: { PassiveComboRow },
+	TotalHiveComboTriggers: number,
+	TotalPassiveTriggers: number,
+}
+
+const honey_val = Player.CoreStats.Honey
+const pollen_val = Player.CoreStats.Pollen
+
+-- Build exact Bee tag lookup dynamically from BSS BeeTypes
+const VALID_BEE_TAG: { [string]: string } = {}
+const KNOWN_BEE_NAMES: { [string]: boolean } = {}
+pcall(function()
+	const types = Remotes.BeeTypes.GetTypes()
+	if type(types) == "table" then
+		for bee_name in types do
+			if type(bee_name) == "string" then
+				KNOWN_BEE_NAMES[bee_name] = true
+				VALID_BEE_TAG[`{bee_name} Bee`] = bee_name
+			end
+		end
+	end
+end)
+
+-- Generic tags that should NOT override a more specific source/effect tag
+const GENERIC_TAGS: { [string]: boolean } = {
+	Bee = true,
+	["Gifted Bee"] = true,
+	["Ungifted Bee"] = true,
+	["Red Bee"] = true,
+	["Blue Bee"] = true,
+	["Colorless Bee"] = true,
+	["White Bee"] = true,
+	["Common Bee"] = true,
+	["Rare Bee"] = true,
+	["Epic Bee"] = true,
+	["Legendary Bee"] = true,
+	["Mythic Bee"] = true,
+	["Event Bee"] = true,
+	["Bee Ability"] = true,
+	["Event Bee Ability"] = true,
+	["Red Bee Ability"] = true,
+	["Blue Bee Ability"] = true,
+	["Colorless Bee Ability"] = true,
+	["Red Ability"] = true,
+	["Blue Ability"] = true,
+	["White Ability"] = true,
+	Ability = true,
+	Pollen = true,
+	Tagless = true,
+	["Duped Ability"] = true,
+	Lob = true,
+	["Bee Gather"] = true,
+	["Summoned Common Bee"] = true,
+	["Summoned Rare Bee"] = true,
+	["Summoned Epic Bee"] = true,
+	["Summoned Legendary Bee"] = true,
+	["Summoned Mythic Bee"] = true,
+	["Summoned Event Bee"] = true,
+}
+
+-- Direct honey source -> Bee attribution where unambiguous
+const DIRECT_SOURCE_TO_BEE: { [string]: string } = {
+	["Honey Gift"] = "Honey",
+	["Honey Gift+"] = "Honey",
+	["Honey Bee"] = "Honey",
+	["Festive Gift"] = "Festive",
+	["Target Practice"] = "Precise",
+	["Precise Bee"] = "Precise",
+	["Coin Scatter"] = "Honey",
+}
+
+-- Tracker state
+local paused = false
+local start_clock = os.clock()
+local paused_accum = 0
+local pause_started: number? = nil
+local start_honey = honey_val.Value
+
+const entries: { [string]: HoneyEntry } = {}
+const bag_pool: { [string]: number } = {}
+local bag_pool_total = 0
+local pending_convert_shares: { [string]: number }? = nil
+local pending_convert_ts = 0
+
+local total_raw_pollen = 0
+local total_bag_pollen = 0
+local total_instant_honey = 0
+local total_converted_bag_honey = 0
+local total_direct_honey = 0
+
+-- Hive Combo tracking state
+type TrackedHiveCombo = {
+	Name: string,
+	DisplayName: string,
+	Color: Color3,
+	IsConditional: boolean,
+	ConditionLabel: string,
+	Signals: { [string]: boolean },
+	Description: string,
+	Triggers: number,
+	LastTriggered: number?,
+	LastSignalClock: number,
+}
+
+const active_hive_combos: { [string]: TrackedHiveCombo } = {}
+const hive_combo_order: { string } = {}
+const signal_to_combos: { [string]: { TrackedHiveCombo } } = {}
+local last_hive_combo_sync = 0
+
+-- Passive / PlayerAbility combo tracking state
+type TrackedPassive = {
+	Name: string,
+	Triggers: number,
+	Progress: number,
+	MaxProgress: number,
+	CooldownUntil: number,
+	LastTriggered: number?,
+}
+
+const tracked_passives: { [string]: TrackedPassive } = {}
+const passive_order: { string } = {}
+
+-- Cached hive bee counts (refreshed periodically)
+const bee_counts: { [string]: number } = {}
+const gifted_counts: { [string]: number } = {}
+local last_hive_scan = 0
+
+-- Last known collectible totals for computing exact token deltas
+const last_collectible_totals: { [string]: number } = {}
+local collectibles_initialized = false
+
+const function get_elapsed(): number
+	const now = os.clock()
+	const extra_pause = if pause_started then now - pause_started else 0
+	return math.max(1, now - start_clock - paused_accum - extra_pause)
+end
+
+const function scan_hive_bees()
+	const now = os.clock()
+	if now - last_hive_scan < 5 then
+		return
+	end
+	last_hive_scan = now
+
+	table.clear(bee_counts)
+	table.clear(gifted_counts)
+
+	const data = Remotes.Cache()
+	const hc = data and data.Honeycomb
+	if type(hc) ~= "table" then
+		return
+	end
+
+	for _, col in hc do
+		if type(col) == "table" then
+			for _, cell in col do
+				if type(cell) == "table" and type(cell.Type) == "string" then
+					const bt = cell.Type
+					bee_counts[bt] = (bee_counts[bt] or 0) + 1
+					if type(cell.Traits) == "table" then
+						for _, trait in cell.Traits do
+							if trait == "Gifted" then
+								gifted_counts[bt] = (gifted_counts[bt] or 0) + 1
+								break
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+const function get_or_create_entry(key: string, kind: "Bee" | "Source"): HoneyEntry
+	const full_id = `{kind}:{key}`
+	const existing = entries[full_id]
+	if existing then
+		return existing
+	end
+
+	const label = if kind == "Bee" then `{key} Bee` else key
+	const entry: HoneyEntry = {
+		Key = key,
+		Label = label,
+		Kind = kind,
+		RawPollen = 0,
+		BagPollen = 0,
+		InstantHoney = 0,
+		ConvertedBagHoney = 0,
+		DirectHoney = 0,
+		Hits = 0,
+		Crits = 0,
+		SuperCrits = 0,
+	}
+	entries[full_id] = entry
+	return entry
+end
+
+-- =============================================================================
+-- HIVE COMBO AUTO-CLASSIFICATION & SIGNAL DISPATCH
+-- =============================================================================
+
+type ConditionPattern = {
+	Pattern: string,
+	Signals: { string },
+	Label: string,
+}
+
+const CONDITION_PATTERNS: { ConditionPattern } = {
+	{ Pattern = "inspire", Signals = { "buff:Inspire" }, Label = "On Inspire" },
+	{ Pattern = "token link", Signals = { "token:Token Link" }, Label = "On Token Link" },
+	{ Pattern = "beamstorm", Signals = { "token:Beamstorm" }, Label = "On Beamstorm" },
+	{ Pattern = "scratch", Signals = { "token:Scratch" }, Label = "On Scratch" },
+	{ Pattern = "precise mark", Signals = { "buff:Precise Mark" }, Label = "On Precise Mark" },
+	{ Pattern = "honey mark", Signals = { "buff:Honey Mark" }, Label = "On Honey Mark" },
+	{ Pattern = "pollen mark", Signals = { "buff:Pollen Mark" }, Label = "On Pollen Mark" },
+	{ Pattern = "festive mark", Signals = { "buff:Festive Mark" }, Label = "On Festive Mark" },
+	{ Pattern = "mark", Signals = { "token:Mark" }, Label = "On Mark" },
+	{
+		Pattern = "target practice",
+		Signals = { "fx:Precise Shot", "token:Target Practice" },
+		Label = "On Target Practice",
+	},
+	{ Pattern = "super%-?crit", Signals = { "pollen:SuperCrit" }, Label = "On Super-Crit" },
+	{ Pattern = "crit", Signals = { "pollen:Crit" }, Label = "On Crit" },
+	{ Pattern = "red boost", Signals = { "buff:Red Boost" }, Label = "On Red Boost" },
+	{ Pattern = "blue boost", Signals = { "buff:Blue Boost" }, Label = "On Blue Boost" },
+	{ Pattern = "white boost", Signals = { "buff:White Boost" }, Label = "On White Boost" },
+	{ Pattern = "boost token", Signals = { "token:Boost" }, Label = "On Boost Token" },
+	{ Pattern = "flame", Signals = { "fx:LocalFlames", "buff:Flame Heat" }, Label = "On Flame" },
+	{ Pattern = "bubble", Signals = { "fx:Bubble", "buff:Bubble Bloat" }, Label = "On Bubble" },
+	{ Pattern = "bomb", Signals = { "token:Bomb", "buff:Bomb Combo" }, Label = "On Bomb" },
+	{ Pattern = "focus", Signals = { "buff:Focus" }, Label = "On Focus" },
+	{ Pattern = "haste", Signals = { "buff:Haste" }, Label = "On Haste" },
+	{ Pattern = "melody", Signals = { "buff:Melody" }, Label = "On Melody" },
+	{ Pattern = "baby love", Signals = { "buff:Baby Love" }, Label = "On Baby Love" },
+	{ Pattern = "rage", Signals = { "buff:Rage" }, Label = "On Rage" },
+	{ Pattern = "triangulate", Signals = { "fx:Triangulate", "token:Triangulate" }, Label = "On Triangulate" },
+	{ Pattern = "fuzz", Signals = { "token:Fuzz Bombs" }, Label = "On Fuzz Bombs" },
+	{ Pattern = "balloon", Signals = { "buff:Blue Balloon", "token:Blue Balloon" }, Label = "On Balloon" },
+	{ Pattern = "tornado", Signals = { "token:Tornado" }, Label = "On Tornado" },
+	{ Pattern = "cloud", Signals = { "buff:Cloud Boost", "token:Rain Call" }, Label = "On Cloud" },
+	{ Pattern = "glitch", Signals = { "token:Glitch", "buff:Field Corruption" }, Label = "On Glitch" },
+	{ Pattern = "corrupt", Signals = { "buff:Field Corruption", "token:Glitch" }, Label = "On Corruption" },
+	{ Pattern = "duped", Signals = { "pollen:Duped Ability" }, Label = "On Duped Ability" },
+	{ Pattern = "lob", Signals = { "pollen:Lob" }, Label = "On Lob" },
+	{ Pattern = "goo", Signals = { "pollen:Goo" }, Label = "On Goo" },
+	{ Pattern = "petal", Signals = { "fx:PluckedPetal" }, Label = "On Petal" },
+	{ Pattern = "coconut", Signals = { "fx:FallingCoconut" }, Label = "On Coconut" },
+	{ Pattern = "convert", Signals = { "honey:Conversion" }, Label = "On Convert" },
+	{ Pattern = "ability token", Signals = { "token:Ability" }, Label = "On Ability Token" },
+}
+
+const CONDITIONAL_PHRASES = {
+	"when ",
+	"every ",
+	"chance",
+	"upon ",
+	"after ",
+	"trigger",
+	"proc",
+	"whenever",
+	"while ",
+	"grant.*buff",
+	"each time",
+	"hitting",
+	"collecting",
+	"activating",
+	"summoning",
+	"spawning",
+	"using ",
+}
+
+const function describe_hive_combo(def: any): string
+	const parts: { string } = {}
+	if type(def.Display) == "string" and def.Display ~= "" then
+		table.insert(parts, def.Display)
+	end
+
+	const ok, lines = pcall(function()
+		const HiveComboText = require(game:GetService("ReplicatedStorage").HiveComboText :: any) :: any
+		return HiveComboText.GetLines(def, false)
+	end)
+	if ok and type(lines) == "table" then
+		for _, line in lines do
+			if type(line) == "table" and type(line.Text) == "string" then
+				table.insert(parts, line.Text)
+			end
+		end
+	end
+
+	return table.concat(parts, "\n")
+end
+
+const function classify_hive_combo(name: string, def: any): (boolean, string, { [string]: boolean }, string)
+	const desc = describe_hive_combo(def)
+	const low = string.lower(`{name}\n{desc}`)
+
+	local has_trigger_word = false
+	for _, phrase in CONDITIONAL_PHRASES do
+		if string.find(low, phrase) then
+			has_trigger_word = true
+			break
+		end
+	end
+
+	const signals: { [string]: boolean } = {}
+	const labels: { string } = {}
+
+	-- Also check if BSS links this combo to a Buff modifier via HiveCombos.GetBuffStatLines
+	if type(def.HiveBonus) == "table" then
+		for _, bonus in def.HiveBonus do
+			if type(bonus) == "table" and bonus.Buff then
+				has_trigger_word = true
+				if type(bonus.Buff) == "string" then
+					signals[`buff:{bonus.Buff}`] = true
+					table.insert(labels, `On {bonus.Buff}`)
+				elseif type(bonus.Buff) == "table" then
+					for _, bname in bonus.Buff do
+						if type(bname) == "string" then
+							signals[`buff:{bname}`] = true
+							table.insert(labels, `On {bname}`)
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if has_trigger_word then
+		for _, pat in CONDITION_PATTERNS do
+			if string.find(low, pat.Pattern) then
+				for _, sig in pat.Signals do
+					signals[sig] = true
+				end
+				if not table.find(labels, pat.Label) then
+					table.insert(labels, pat.Label)
+				end
+				if #labels >= 2 then
+					break
+				end
+			end
+		end
+	end
+
+	-- Even if Display didn't use English trigger verbs, check the 5 explicit server HiveComboEffects hooks
+	if next(signals) == nil then
+		if string.find(low, "token link", 1, true) then
+			signals["token:Token Link"] = true
+			table.insert(labels, "On Token Link")
+		elseif string.find(low, "beamstorm", 1, true) then
+			signals["token:Beamstorm"] = true
+			table.insert(labels, "On Beamstorm")
+		elseif string.find(low, "scratch", 1, true) then
+			signals["token:Scratch"] = true
+			table.insert(labels, "On Scratch")
+		elseif string.find(low, "inspire", 1, true) then
+			signals["buff:Inspire"] = true
+			table.insert(labels, "On Inspire")
+		elseif string.find(low, "mark", 1, true) and has_trigger_word then
+			signals["token:Mark"] = true
+			table.insert(labels, "On Mark")
+		end
+	end
+
+	-- Always listen for an explicit alert naming this combo
+	signals[`alert:{string.lower(name)}`] = true
+
+	const is_cond = #labels > 0
+	const cond_label = if is_cond then table.concat(labels, " / ") else "Always Active"
+	return is_cond, cond_label, signals, desc
+end
+
+const function rebuild_signal_index()
+	table.clear(signal_to_combos)
+	for _, cname in hive_combo_order do
+		const row = active_hive_combos[cname]
+		if row then
+			for sig in row.Signals do
+				local bucket = signal_to_combos[sig]
+				if not bucket then
+					bucket = {}
+					signal_to_combos[sig] = bucket
+				end
+				table.insert(bucket, row)
+			end
+		end
+	end
+end
+
+const function SyncHiveCombos(force: boolean?)
+	const now = os.clock()
+	if not force and now - last_hive_combo_sync < 5 then
+		return
+	end
+	last_hive_combo_sync = now
+
+	const data = Remotes.Cache()
+	const hc_data = data and (data :: any).HiveCombos
+	const active_list = if type(hc_data) == "table" and type(hc_data.Active) == "table" then hc_data.Active else nil
+
+	const seen: { [string]: boolean } = {}
+	table.clear(hive_combo_order)
+
+	if active_list then
+		for _, saved in active_list do
+			const raw_name = if type(saved) == "table" then (saved :: any).Name else nil
+			if type(raw_name) == "string" and not seen[raw_name] then
+				const name: string = raw_name
+				seen[name] = true
+				table.insert(hive_combo_order, name)
+
+				const ok_def, def = pcall(Remotes.HiveCombos.Get, name)
+				const resolved: any = if ok_def and type(def) == "table" then def else nil
+				const display_name: string = if resolved and type(resolved.PlainName) == "string"
+					then resolved.PlainName
+					elseif resolved and type(resolved.DisplayName) == "string" then (string.gsub(
+						resolved.DisplayName,
+						'"',
+						""
+					))
+					else name
+				const color: Color3 = if resolved and typeof(resolved.Color) == "Color3"
+					then resolved.Color
+					else Color3.fromRGB(255, 221, 51)
+
+				local is_cond = false
+				local cond_label = "Loading..."
+				local signals: { [string]: boolean } = { [`alert:{string.lower(name)}`] = true }
+				local desc = ""
+				if resolved then
+					is_cond, cond_label, signals, desc = classify_hive_combo(name, resolved)
+				end
+
+				const existing = active_hive_combos[name]
+				if existing then
+					existing.DisplayName = display_name
+					existing.Color = color
+					existing.IsConditional = is_cond
+					existing.ConditionLabel = cond_label
+					existing.Signals = signals
+					existing.Description = desc
+				else
+					active_hive_combos[name] = {
+						Name = name,
+						DisplayName = display_name,
+						Color = color,
+						IsConditional = is_cond,
+						ConditionLabel = cond_label,
+						Signals = signals,
+						Description = desc,
+						Triggers = 0,
+						LastTriggered = nil,
+						LastSignalClock = 0,
+					}
+				end
+			end
+		end
+	end
+
+	-- Remove combos no longer active on hive
+	for cname in active_hive_combos do
+		if not seen[cname] then
+			active_hive_combos[cname] = nil
+		end
+	end
+
+	rebuild_signal_index()
+end
+
+const function FireSignal(sig: string, count: number?)
+	if paused then
+		return
+	end
+	const bucket = signal_to_combos[sig]
+	if not bucket then
+		return
+	end
+	const now = os.clock()
+	const delta = math.max(1, count or 1)
+	for _, combo in bucket do
+		-- Tiny 0.08s dedupe window so a single proc that emits both buff + token doesn't double-count
+		if now - combo.LastSignalClock >= 0.08 or delta > 1 then
+			combo.Triggers += delta
+			combo.LastTriggered = now
+			combo.LastSignalClock = now
+		end
+	end
+end
+
+-- =============================================================================
+-- PASSIVES / PLAYER ABILITIES SYNC & RECORDING
+-- =============================================================================
+
+const function get_passive_max(name: string): number
+	const ok, def = pcall(Remotes.PlayerAbilities.Get, name)
+	if ok and type(def) == "table" and type(def.Trigger) == "table" and type(def.Trigger[1]) == "table" then
+		const amt = def.Trigger[1].Amount
+		if type(amt) == "number" and amt > 0 and amt < 1e9 then
+			return amt
+		end
+	end
+	return 0
+end
+
+const function get_or_create_passive(name: string): TrackedPassive
+	const existing = tracked_passives[name]
+	if existing then
+		return existing
+	end
+	const p: TrackedPassive = {
+		Name = name,
+		Triggers = 0,
+		Progress = 0,
+		MaxProgress = get_passive_max(name),
+		CooldownUntil = 0,
+		LastTriggered = nil,
+	}
+	tracked_passives[name] = p
+	table.insert(passive_order, name)
+	return p
+end
+
+const function SyncExistingPassives()
+	pcall(function()
+		const TileDisplay = require(game:GetService("ReplicatedStorage").Gui.TileDisplay :: any) :: any
+		const grids = debug.getupvalue(TileDisplay.Show, 1)
+		if type(grids) ~= "table" or #grids == 0 then
+			return
+		end
+		const passive_grid = grids[#grids]
+		const by_tag = passive_grid and passive_grid.TilesByTag
+		if type(by_tag) ~= "table" then
+			return
+		end
+		for name, tile in by_tag do
+			if type(name) == "string" then
+				const p = get_or_create_passive(name)
+				if type(tile) == "table" and type(tile.Progress) == "table" and type(tile.Progress[1]) == "number" then
+					p.Progress = tile.Progress[1]
+				end
+			end
+		end
+	end)
+end
+
+const function OnPassiveEvent(passives: { [string]: any })
+	if type(passives) ~= "table" then
+		return
+	end
+	const now = os.clock()
+	for name, data in passives do
+		if type(name) == "string" and type(data) == "table" then
+			const action = data.Action
+			if action == "Remove" then
+				-- Keep record if it already triggered this session; otherwise remove stale entry
+				const cur = tracked_passives[name]
+				if cur and cur.Triggers == 0 then
+					tracked_passives[name] = nil
+					const idx = table.find(passive_order, name)
+					if idx then
+						table.remove(passive_order, idx)
+					end
+				end
+			else
+				const p = get_or_create_passive(name)
+				if type(data.CooldownUntil) == "number" then
+					p.CooldownUntil = data.CooldownUntil
+				end
+				if action == "Update" then
+					if type(data.Values) == "table" and type(data.Values[1]) == "number" then
+						p.Progress = data.Values[1]
+					end
+				elseif action == "Use" then
+					p.Progress = 0
+					if not paused then
+						p.Triggers += 1
+						p.LastTriggered = now
+					end
+					FireSignal(`passive:{name}`, 1)
+				end
+			end
+		end
+	end
+end
+
+-- =============================================================================
+-- POLLEN & HONEY PACKET HANDLER (ServerItemPackEvent)
+-- =============================================================================
+
+const function identify_pollen_owner(pack: { [any]: any }): (string, "Bee" | "Source", boolean, boolean)
+	const tags_raw = pack.t or pack.Tags
+	const tag_raw = pack.g or pack.Tag
+	const source_raw = pack.S or pack.Source
+
+	local bee_found: string? = nil
+	local fallback_tag: string? = nil
+	local has_duped = false
+	local has_lob = false
+
+	const function inspect_tag(t: unknown)
+		if type(t) ~= "string" or t == "" then
+			return
+		end
+		if t == "Duped Ability" then
+			has_duped = true
+		elseif t == "Lob" then
+			has_lob = true
+		end
+
+		const bee = VALID_BEE_TAG[t]
+		if bee then
+			bee_found = bee
+			return
+		end
+
+		if not fallback_tag and not GENERIC_TAGS[t] then
+			fallback_tag = t
+		end
+	end
+
+	if type(tags_raw) == "table" then
+		for _, t in tags_raw do
+			inspect_tag(t)
+		end
+	elseif type(tags_raw) == "string" then
+		inspect_tag(tags_raw)
+	end
+
+	if type(tag_raw) == "table" then
+		for _, t in tag_raw do
+			inspect_tag(t)
+		end
+	elseif type(tag_raw) == "string" then
+		inspect_tag(tag_raw)
+	end
+
+	if bee_found then
+		return bee_found, "Bee", has_duped, has_lob
+	end
+
+	if fallback_tag then
+		return fallback_tag, "Source", has_duped, has_lob
+	end
+
+	if type(source_raw) == "string" and source_raw ~= "" then
+		const bee = VALID_BEE_TAG[source_raw] or DIRECT_SOURCE_TO_BEE[source_raw]
+		if bee then
+			return bee, "Bee", has_duped, has_lob
+		end
+		return source_raw, "Source", has_duped, has_lob
+	end
+
+	return "Collector / Other", "Source", has_duped, has_lob
+end
+
+const function snapshot_and_decay_bag(taken_amount: number)
+	if bag_pool_total <= 0 or taken_amount <= 0 then
+		return
+	end
+
+	const shares: { [string]: number } = {}
+	const inv_total = 1 / bag_pool_total
+	for full_id, amt in bag_pool do
+		if amt > 0 then
+			shares[full_id] = amt * inv_total
+		end
+	end
+	pending_convert_shares = shares
+	pending_convert_ts = os.clock()
+
+	const keep = math.clamp(1 - taken_amount * inv_total, 0, 1)
+	if keep <= 0.001 then
+		table.clear(bag_pool)
+		bag_pool_total = 0
+	else
+		local new_total = 0
+		for full_id, amt in bag_pool do
+			const next_amt = amt * keep
+			if next_amt > 1 then
+				bag_pool[full_id] = next_amt
+				new_total += next_amt
+			else
+				bag_pool[full_id] = nil
+			end
+		end
+		bag_pool_total = new_total
+	end
+end
+
+const function distribute_converted_honey(h_amount: number, source_label: string?)
+	const now = os.clock()
+
+	-- 1. Prefer exact shares from the immediately preceding Pollen Take event
+	if pending_convert_shares and now - pending_convert_ts <= 2.5 then
+		for full_id, share in pending_convert_shares do
+			const entry = entries[full_id]
+			if entry then
+				entry.ConvertedBagHoney += h_amount * share
+			end
+		end
+		total_converted_bag_honey += h_amount
+		return
+	end
+
+	-- 2. Otherwise use live bag_pool shares
+	if bag_pool_total > 0 then
+		const inv_total = 1 / bag_pool_total
+		for full_id, amt in bag_pool do
+			const entry = entries[full_id]
+			if entry and amt > 0 then
+				entry.ConvertedBagHoney += h_amount * (amt * inv_total)
+			end
+		end
+		total_converted_bag_honey += h_amount
+
+		-- Keep bag_pool aligned with actual remaining backpack pollen
+		const cur_pol = pollen_val.Value
+		if cur_pol < bag_pool_total then
+			const ratio = math.clamp(cur_pol / math.max(1, bag_pool_total), 0, 1)
+			if ratio <= 0.001 then
+				table.clear(bag_pool)
+				bag_pool_total = 0
+			else
+				local nt = 0
+				for full_id, amt in bag_pool do
+					const v = amt * ratio
+					bag_pool[full_id] = v
+					nt += v
+				end
+				bag_pool_total = nt
+			end
+		end
+		return
+	end
+
+	-- 3. Fallback (e.g. Hive Balloon convert): distribute by cumulative session BagPollen
+	if total_bag_pollen > 0 then
+		const inv_bag = 1 / total_bag_pollen
+		for _, entry in entries do
+			if entry.BagPollen > 0 then
+				entry.ConvertedBagHoney += h_amount * (entry.BagPollen * inv_bag)
+			end
+		end
+		total_converted_bag_honey += h_amount
+		return
+	end
+
+	-- 4. No pollen history yet -> record directly under source
+	const entry = get_or_create_entry(source_label or "Hive Convert", "Source")
+	entry.DirectHoney += h_amount
+	total_direct_honey += h_amount
+end
+
+const function OnItemPackEvent(action: unknown, pack: unknown)
+	if paused or type(pack) ~= "table" then
+		return
+	end
+
+	const p = pack :: { [any]: any }
+	const cat = p.C or p.Category
+
+	if cat == "Pollen" then
+		const amount = tonumber(p.A or p.Amount) or 0
+		if action == "Give" then
+			const raw = tonumber(p.R or p.RawAmount) or amount
+			const converted = tonumber(p.c or p.Converted) or 0
+			if raw <= 0 and amount <= 0 and converted <= 0 then
+				return
+			end
+
+			-- Clear stale bag pool if backpack was emptied by death/reset
+			const cur_pol = pollen_val.Value
+			if bag_pool_total > 10000 and cur_pol < 100 then
+				table.clear(bag_pool)
+				bag_pool_total = 0
+			end
+
+			const key, kind, has_duped, has_lob = identify_pollen_owner(p)
+			const entry = get_or_create_entry(key, kind)
+			const is_crit = (p.I or p.Crit) == true
+			const is_super = (p["!"] or p.SuperCrit) == true
+			const goo = tonumber(p.G or p.Goo) or 0
+
+			const raw_pos = math.max(0, raw)
+			const bag_pos = math.max(0, amount)
+			const conv_pos = math.max(0, converted)
+
+			entry.RawPollen += raw_pos
+			entry.BagPollen += bag_pos
+			entry.InstantHoney += conv_pos
+			entry.Hits += 1
+			if is_crit then
+				entry.Crits += 1
+				FireSignal("pollen:Crit", 1)
+			end
+			if is_super then
+				entry.SuperCrits += 1
+				FireSignal("pollen:SuperCrit", 1)
+			end
+			if goo > 0 then
+				FireSignal("pollen:Goo", 1)
+			end
+			if has_duped then
+				FireSignal("pollen:Duped Ability", 1)
+			end
+			if has_lob then
+				FireSignal("pollen:Lob", 1)
+			end
+
+			total_raw_pollen += raw_pos
+			total_bag_pollen += bag_pos
+			total_instant_honey += conv_pos
+
+			if bag_pos > 0 then
+				const full_id = `{kind}:{key}`
+				bag_pool[full_id] = (bag_pool[full_id] or 0) + bag_pos
+				bag_pool_total += bag_pos
+			end
+		elseif action == "Take" and amount > 0 then
+			snapshot_and_decay_bag(amount)
+		end
+	elseif cat == "Honey" and action == "Give" then
+		const h_amount = tonumber(p.A or p.Amount) or 0
+		const unfarmed = (p.f or p.Unfarmed) == true
+		if h_amount <= 0 or unfarmed then
+			return
+		end
+
+		const is_conv = (p.N or p.Conversion) == true
+		const src_raw = p.S or p.Source or p.V or p.VisibleSource
+		const src = if type(src_raw) == "string" and src_raw ~= "" then src_raw else nil
+
+		if is_conv then
+			FireSignal("honey:Conversion", 1)
+			distribute_converted_honey(h_amount, src)
+		else
+			local bee: string? = nil
+			if src then
+				bee = VALID_BEE_TAG[src] or DIRECT_SOURCE_TO_BEE[src]
+				if not bee and KNOWN_BEE_NAMES[src] then
+					bee = src
+				end
+			end
+
+			if bee then
+				const entry = get_or_create_entry(bee, "Bee")
+				entry.DirectHoney += h_amount
+			else
+				const entry = get_or_create_entry(src or "Honey Token", "Source")
+				entry.DirectHoney += h_amount
+			end
+			total_direct_honey += h_amount
+		end
+	end
+end
+
+const function OnBuffEvent(action: unknown, buff_name: unknown)
+	if paused or type(buff_name) ~= "string" then
+		return
+	end
+	if action == "Apply" or action == "Continue" or action == "ChangeCombo" then
+		FireSignal(`buff:{buff_name}`, 1)
+	end
+end
+
+const function OnAbilityTokenEvent(totals_map: unknown)
+	if type(totals_map) ~= "table" then
+		return
+	end
+	if not collectibles_initialized then
+		collectibles_initialized = true
+		for tag, val in totals_map :: { [string]: any } do
+			if type(tag) == "string" and type(val) == "number" then
+				last_collectible_totals[tag] = val
+			end
+		end
+		return
+	end
+
+	for tag, val in totals_map :: { [string]: any } do
+		if type(tag) == "string" and type(val) == "number" then
+			const prev = last_collectible_totals[tag]
+			last_collectible_totals[tag] = val
+			if prev ~= nil and val > prev then
+				FireSignal(`token:{tag}`, val - prev)
+			end
+		end
+	end
+end
+
+const function OnLocalFX(fx_name: unknown)
+	if paused or type(fx_name) ~= "string" then
+		return
+	end
+	FireSignal(`fx:{fx_name}`, 1)
+end
+
+const function OnAlert(text: unknown)
+	if paused or type(text) ~= "string" then
+		return
+	end
+	const low = string.lower(text)
+	for _, cname in hive_combo_order do
+		if string.find(low, string.lower(cname), 1, true) then
+			FireSignal(`alert:{string.lower(cname)}`, 1)
+		end
+	end
+end
+
+-- =============================================================================
+-- SNAPSHOT, RESET, PAUSE, COPY REPORT
+-- =============================================================================
+
+const function GetSnapshot(): TrackerSnapshot
+	scan_hive_bees()
+	SyncHiveCombos(false)
+
+	const elapsed = get_elapsed()
+	const elapsed_min = math.max(1 / 60, elapsed / 60)
+	const elapsed_hr = math.max(1 / 3600, elapsed / 3600)
+	const session_honey = math.max(0, honey_val.Value - start_honey)
+
+	local total_est = 0
+	for _, e in entries do
+		total_est += e.InstantHoney + e.ConvertedBagHoney + e.DirectHoney
+	end
+
+	const bees_rows: { HoneyRow } = {}
+	const src_rows: { HoneyRow } = {}
+	const all_rows: { HoneyRow } = {}
+
+	for _, e in entries do
+		const est = e.InstantHoney + e.ConvertedBagHoney + e.DirectHoney
+		const bcount = if e.Kind == "Bee" then (bee_counts[e.Key] or 1) else 0
+		const gcount = if e.Kind == "Bee" then (gifted_counts[e.Key] or 0) else 0
+		const row: HoneyRow = {
+			Key = e.Key,
+			Label = e.Label,
+			Kind = e.Kind,
+			BeeCount = bcount,
+			GiftedCount = gcount,
+			EstimatedHoney = est,
+			AvgPerBee = if bcount > 0 then est / bcount else est,
+			SharePct = if total_est > 0 then (est / total_est) * 100 else 0,
+			RawPollen = e.RawPollen,
+			InstantHoney = e.InstantHoney,
+			ConvertedBagHoney = e.ConvertedBagHoney,
+			DirectHoney = e.DirectHoney,
+			Hits = e.Hits,
+			Crits = e.Crits,
+			SuperCrits = e.SuperCrits,
+		}
+		table.insert(all_rows, row)
+		if e.Kind == "Bee" then
+			table.insert(bees_rows, row)
+		else
+			table.insert(src_rows, row)
+		end
+	end
+
+	const function sort_honey(a: HoneyRow, b: HoneyRow): boolean
+		if a.EstimatedHoney ~= b.EstimatedHoney then
+			return a.EstimatedHoney > b.EstimatedHoney
+		end
+		return a.RawPollen > b.RawPollen
+	end
+	table.sort(bees_rows, sort_honey)
+	table.sort(src_rows, sort_honey)
+	table.sort(all_rows, sort_honey)
+
+	const hc_rows: { HiveComboRow } = {}
+	local total_hc_triggers = 0
+	for _, cname in hive_combo_order do
+		const c = active_hive_combos[cname]
+		if c then
+			total_hc_triggers += c.Triggers
+			table.insert(hc_rows, {
+				Name = c.Name,
+				DisplayName = c.DisplayName,
+				Color = c.Color,
+				IsConditional = c.IsConditional,
+				ConditionLabel = c.ConditionLabel,
+				Triggers = c.Triggers,
+				RatePerMin = c.Triggers / elapsed_min,
+				LastTriggered = c.LastTriggered,
+				Description = c.Description,
+			})
+		end
+	end
+	table.sort(hc_rows, function(a: HiveComboRow, b: HiveComboRow): boolean
+		if a.IsConditional ~= b.IsConditional then
+			return a.IsConditional
+		end
+		if a.Triggers ~= b.Triggers then
+			return a.Triggers > b.Triggers
+		end
+		return a.DisplayName < b.DisplayName
+	end)
+
+	const now_unix = workspace:GetServerTimeNow()
+	const p_rows: { PassiveComboRow } = {}
+	local total_p_triggers = 0
+	for _, pname in passive_order do
+		const p = tracked_passives[pname]
+		if p then
+			total_p_triggers += p.Triggers
+			table.insert(p_rows, {
+				Name = p.Name,
+				Triggers = p.Triggers,
+				Progress = p.Progress,
+				MaxProgress = p.MaxProgress,
+				CooldownRem = math.max(0, p.CooldownUntil - now_unix),
+				RatePerHr = p.Triggers / elapsed_hr,
+				LastTriggered = p.LastTriggered,
+			})
+		end
+	end
+	table.sort(p_rows, function(a: PassiveComboRow, b: PassiveComboRow): boolean
+		if a.Triggers ~= b.Triggers then
+			return a.Triggers > b.Triggers
+		end
+		return a.Name < b.Name
+	end)
+
+	return {
+		Paused = paused,
+		Elapsed = elapsed,
+		SessionHoney = session_honey,
+		TotalEstimatedHoney = total_est,
+		TotalRawPollen = total_raw_pollen,
+		TotalInstantHoney = total_instant_honey,
+		TotalConvertedBagHoney = total_converted_bag_honey,
+		TotalDirectHoney = total_direct_honey,
+		Bees = bees_rows,
+		Sources = src_rows,
+		All = all_rows,
+		HiveCombos = hc_rows,
+		Passives = p_rows,
+		TotalHiveComboTriggers = total_hc_triggers,
+		TotalPassiveTriggers = total_p_triggers,
+	}
+end
+
+const function Reset()
+	start_clock = os.clock()
+	paused_accum = 0
+	pause_started = if paused then start_clock else nil
+	start_honey = honey_val.Value
+
+	table.clear(entries)
+	table.clear(bag_pool)
+	bag_pool_total = 0
+	pending_convert_shares = nil
+	pending_convert_ts = 0
+
+	total_raw_pollen = 0
+	total_bag_pollen = 0
+	total_instant_honey = 0
+	total_converted_bag_honey = 0
+	total_direct_honey = 0
+
+	for _, c in active_hive_combos do
+		c.Triggers = 0
+		c.LastTriggered = nil
+		c.LastSignalClock = 0
+	end
+	for _, p in tracked_passives do
+		p.Triggers = 0
+		p.LastTriggered = nil
+	end
+end
+
+const function SetPaused(state: boolean)
+	if paused == state then
+		return
+	end
+	paused = state
+	const now = os.clock()
+	if paused then
+		pause_started = now
+	elseif pause_started then
+		paused_accum += now - pause_started
+		pause_started = nil
+	end
+end
+
+const function TogglePause(): boolean
+	SetPaused(not paused)
+	return paused
+end
+
+const function IsPaused(): boolean
+	return paused
+end
+
+const function BuildTextReport(): string
+	const snap = GetSnapshot()
+	const lines: { string } = {
+		`=== Atlas Honey & Combo Tracker ({FormatTime(snap.Elapsed)}) ===`,
+		`Session Honey: {FormatNum(snap.SessionHoney)} | Est. Tracked: {FormatNum(snap.TotalEstimatedHoney)}`,
+		"",
+		"-- Top Bees (Est. Honey) --",
+	}
+
+	if #snap.Bees == 0 then
+		table.insert(lines, "(No bee honey recorded yet)")
+	else
+		for i = 1, math.min(12, #snap.Bees) do
+			const b = snap.Bees[i]
+			table.insert(
+				lines,
+				string.format(
+					"%d. %s (x%d): %s (%.1f%%) | %s/bee [IC:%s Bag:%s Dir:%s]",
+					i,
+					b.Label,
+					b.BeeCount,
+					FormatNum(b.EstimatedHoney),
+					b.SharePct,
+					FormatNum(b.AvgPerBee),
+					FormatNum(b.InstantHoney),
+					FormatNum(b.ConvertedBagHoney),
+					FormatNum(b.DirectHoney)
+				)
+			)
+		end
+	end
+
+	if #snap.Sources > 0 then
+		table.insert(lines, "")
+		table.insert(lines, "-- Other Sources / Effects --")
+		for i = 1, math.min(8, #snap.Sources) do
+			const s = snap.Sources[i]
+			table.insert(
+				lines,
+				string.format("%d. %s: %s (%.1f%%)", i, s.Label, FormatNum(s.EstimatedHoney), s.SharePct)
+			)
+		end
+	end
+
+	table.insert(lines, "")
+	table.insert(lines, "-- Active Hive Combos --")
+	if #snap.HiveCombos == 0 then
+		table.insert(lines, "(No active Hive Combos detected)")
+	else
+		for _, c in snap.HiveCombos do
+			if c.IsConditional then
+				table.insert(
+					lines,
+					string.format("- %s [%s]: %dx (%.1f/m)", c.DisplayName, c.ConditionLabel, c.Triggers, c.RatePerMin)
+				)
+			else
+				table.insert(lines, `- {c.DisplayName} [Always Active]`)
+			end
+		end
+	end
+
+	table.insert(lines, "")
+	table.insert(lines, "-- Passives & Ability Combos --")
+	if #snap.Passives == 0 then
+		table.insert(lines, "(No active Passives detected)")
+	else
+		for _, p in snap.Passives do
+			const prog = if p.MaxProgress > 0 then ` ({p.Progress}/{p.MaxProgress})` else ""
+			table.insert(lines, string.format("- %s: %dx (%.1f/hr)%s", p.Name, p.Triggers, p.RatePerHr, prog))
+		end
+	end
+
+	return table.concat(lines, "\n")
+end
+
+return {
+	OnItemPackEvent = OnItemPackEvent,
+	OnPassiveEvent = OnPassiveEvent,
+	OnBuffEvent = OnBuffEvent,
+	OnAbilityTokenEvent = OnAbilityTokenEvent,
+	OnLocalFX = OnLocalFX,
+	OnAlert = OnAlert,
+	SyncHiveCombos = SyncHiveCombos,
+	SyncExistingPassives = SyncExistingPassives,
+	GetSnapshot = GetSnapshot,
+	Reset = Reset,
+	SetPaused = SetPaused,
+	TogglePause = TogglePause,
+	IsPaused = IsPaused,
+	BuildTextReport = BuildTextReport,
+}

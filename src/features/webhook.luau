@@ -29,54 +29,14 @@ const FindField = require("@s/movement/field").Find
 const Format = require("@s/utils/format")
 const FormatNum = Format.FormatNum
 const FormatTime = Format.FormatTime
+const BssIcons = require("@s/features/bss_icons")
+const Tracker = require("@s/features/tracker")
 const GraphRenderer = require("@s/features/graph_renderer")
+const StatusCardRenderer = require("@s/features/status_card_renderer")
 
-const NECTAR_META: { { Name: string, Emoji: string } } = {
-	{ Name = "Invigorating", Emoji = "🔥" },
-	{ Name = "Refreshing", Emoji = "💧" },
-	{ Name = "Motivating", Emoji = "🟣" },
-	{ Name = "Comforting", Emoji = "🔵" },
-	{ Name = "Satisfying", Emoji = "🌸" },
-}
-
+const NECTAR_NAMES = { "Invigorating", "Refreshing", "Motivating", "Comforting", "Satisfying" }
 const NECTAR_RING_ORDER = { "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" }
 const NECTAR_MAX_DURATION = 86400
-
-const FIELD_EMOJI: { [string]: string } = {
-	["Sunflower Field"] = "🌻",
-	["Dandelion Field"] = "🌼",
-	["Mushroom Field"] = "🍄",
-	["Blue Flower Field"] = "💠",
-	["Clover Field"] = "🍀",
-	["Strawberry Field"] = "🍓",
-	["Spider Field"] = "🕸️",
-	["Bamboo Field"] = "🎋",
-	["Pineapple Patch"] = "🍍",
-	["Stump Field"] = "🪵",
-	["Cactus Field"] = "🌵",
-	["Pumpkin Patch"] = "🎃",
-	["Pine Tree Forest"] = "🌲",
-	["Rose Field"] = "🌹",
-	["Mountain Top Field"] = "⛰️",
-	["Pepper Patch"] = "🌶️",
-	["Coconut Field"] = "🥥",
-}
-
-const PLANTER_EMOJI: { [string]: string } = {
-	Paper = "📄",
-	Ticket = "🎫",
-	Plastic = "🪴",
-	Candy = "🍬",
-	["Red Clay"] = "🧱",
-	["Blue Clay"] = "🪣",
-	Tacky = "🍯",
-	Pesticide = "🧪",
-	["Heat-Treated"] = "🔥",
-	Hydroponic = "💧",
-	Petal = "🌸",
-	["Planter Of Plenty"] = "👑",
-	Festive = "🎄",
-}
 
 const RARE_ITEMS: { [string]: boolean? } = {
 	Ticket = true,
@@ -237,6 +197,11 @@ const function truncate(text: string, max_len: number): string
 	return string.sub(text, 1, max_len - 3) .. "..."
 end
 
+-- Resolve real original BSS Honey icon URL (fallback to Atlas icon.png)
+const function get_bss_avatar_url(): string
+	return BssIcons.GetThumbUrl(BssIcons.KNOWN_BUFF_IDS.Honey, "150x150") or GetUrl("icon.png")
+end
+
 const function send_embeds(url: string, embeds: { { [string]: any } }, err_msg: string): boolean
 	if not is_valid_url(url) then
 		return false
@@ -244,7 +209,7 @@ const function send_embeds(url: string, embeds: { { [string]: any } }, err_msg: 
 
 	const body = HttpService:JSONEncode({
 		username = "Atlas BSS",
-		avatar_url = GetUrl("icon.png"),
+		avatar_url = get_bss_avatar_url(),
 		embeds = embeds,
 	})
 
@@ -258,28 +223,23 @@ const function send_embeds(url: string, embeds: { { [string]: any } }, err_msg: 
 	return status == 200 or status == 204
 end
 
-const function send_png_embed(url: string, png_bytes: string, author_name: string, err_msg: string): boolean
+const function send_embed_with_png(
+	url: string,
+	embed: { [string]: any },
+	png_bytes: string,
+	filename: string,
+	err_msg: string
+): boolean
 	if not is_valid_url(url) then
 		return false
 	end
 
-	const boundary = "----AtlasBSSGraphBoundary"
+	embed.image = { url = `attachment://{filename}` }
+	const boundary = "----AtlasBSSMultipartBoundary"
 	const payload_json = HttpService:JSONEncode({
 		username = "Atlas BSS",
-		avatar_url = GetUrl("icon.png"),
-		embeds = {
-			{
-				author = {
-					name = author_name,
-					icon_url = GetUrl("icon.png"),
-				},
-				color = 0x1C1E23,
-				image = {
-					url = "attachment://graph.png",
-				},
-				timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-			},
-		},
+		avatar_url = get_bss_avatar_url(),
+		embeds = { embed },
 	})
 
 	const form_body = `--{boundary}\r\n`
@@ -287,7 +247,7 @@ const function send_png_embed(url: string, png_bytes: string, author_name: strin
 		.. `Content-Type: application/json\r\n\r\n`
 		.. payload_json
 		.. `\r\n--{boundary}\r\n`
-		.. `Content-Disposition: form-data; name="file[0]"; filename="graph.png"\r\n`
+		.. `Content-Disposition: form-data; name="file[0]"; filename="{filename}"\r\n`
 		.. `Content-Type: image/png\r\n\r\n`
 		.. png_bytes
 		.. `\r\n--{boundary}--\r\n`
@@ -302,10 +262,10 @@ const function send_png_embed(url: string, png_bytes: string, author_name: strin
 	return status == 200 or status == 204
 end
 
-const function get_bundle_beequip_info(info: any): (string?, number?)
+const function get_bundle_beequip_info(info: any): (string?, string?, number?)
 	const packs = info and info.Packs
 	if type(packs) ~= "table" then
-		return nil, nil
+		return nil, nil, nil
 	end
 
 	for _, pack in packs do
@@ -316,14 +276,14 @@ const function get_bundle_beequip_info(info: any): (string?, number?)
 			const display = if def and def.DisplayName then def.DisplayName else raw_type
 			const q = if file and type(file.Q) == "number" then file.Q else nil
 			const potential = if q then math.floor(q * 50 + 0.5) / 10 else nil
-			return display, potential
+			return raw_type, display, potential
 		end
 	end
-	return nil, nil
+	return nil, nil, nil
 end
 
-const function format_dapper_shop(): (string, number?)
-	const lines: { string } = {}
+const function collect_dapper_shop(): ({ StatusCardRenderer.StatusDapperItem }, number?)
+	const items: { StatusCardRenderer.StatusDapperItem } = {}
 	local next_update: number? = nil
 
 	for slot = 1, 6 do
@@ -333,25 +293,37 @@ const function format_dapper_shop(): (string, number?)
 			if type(info.NextUpdate) == "number" then
 				next_update = info.NextUpdate
 			end
-			const bq_name, potential = get_bundle_beequip_info(info)
-			if bq_name then
+			const raw_type, display, potential = get_bundle_beequip_info(info)
+			if raw_type and display then
 				const bought = (info.CycleCount or 0) >= (info.CycleLimit or 1)
-				const icon = if bought then "✅" else "🔹"
-				const pot_str = if potential then string.format(" - %.1f potential", potential) else ""
-				table.insert(lines, `{icon} {bq_name}{pot_str}`)
+				table.insert(items, {
+					RawType = raw_type,
+					Name = display,
+					Potential = potential,
+					Bought = bought,
+				})
 			end
 		end
 	end
 
-	if #lines == 0 then
-		return "Shop data not loaded yet", next_update
+	return items, next_update
+end
+
+const function format_dapper_shop_text(items: { StatusCardRenderer.StatusDapperItem }, next_update: number?): string
+	if #items == 0 then
+		return "Shop data not loaded yet"
 	end
 
+	const lines: { string } = {}
 	if next_update and next_update > 0 then
-		table.insert(lines, 1, `Resets in <t:{math.floor(next_update)}:R>`)
+		table.insert(lines, `Resets in <t:{math.floor(next_update)}:R>`)
 	end
-
-	return table.concat(lines, "\n"), next_update
+	for _, it in items do
+		const pot_str = if it.Potential then string.format(" - %.1f potential", it.Potential) else ""
+		const tag = if it.Bought then "[Bought] " else ""
+		table.insert(lines, `- {tag}**{it.Name}**{pot_str}`)
+	end
+	return table.concat(lines, "\n")
 end
 
 const function classify_item(key: string): (string, string)
@@ -421,7 +393,8 @@ const function format_item_changes(eggs: { [string]: number? }, update_baseline:
 			end)
 			const lines: { string } = { `{cat}:` }
 			for _, row in list do
-				table.insert(lines, `{row.Name}: {row.Diff}`)
+				const sign = if row.Diff > 0 then "+" else ""
+				table.insert(lines, `{row.Name}: {sign}{row.Diff}`)
 			end
 			table.insert(sections, table.concat(lines, "\n"))
 		end
@@ -430,93 +403,216 @@ const function format_item_changes(eggs: { [string]: number? }, update_baseline:
 	return "```\n" .. truncate(table.concat(sections, "\n\n"), 980) .. "\n```"
 end
 
--- Clean, compact Atlas v1.2 "Honey Update" layout
-const function build_status_embed(is_test: boolean?): { [string]: any }
+const function format_bees_block(snap: Tracker.TrackerSnapshot): string
+	if #snap.Bees == 0 then
+		return "```\nWaiting for bee honey data...\n```"
+	end
+	const lines: { string } = {}
+	for i = 1, math.min(10, #snap.Bees) do
+		const b = snap.Bees[i]
+		table.insert(
+			lines,
+			string.format(
+				"%d. %-14s x%-2d %8s (%4.1f%%) | %s/bee",
+				i,
+				b.Key,
+				b.BeeCount,
+				FormatNum(b.EstimatedHoney),
+				b.SharePct,
+				FormatNum(b.AvgPerBee)
+			)
+		)
+	end
+	return "```\n" .. truncate(table.concat(lines, "\n"), 980) .. "\n```"
+end
+
+const function format_combos_block(snap: Tracker.TrackerSnapshot): string
+	const lines: { string } = {}
+
+	if #snap.HiveCombos > 0 then
+		table.insert(lines, "Hive Combos:")
+		for i = 1, math.min(10, #snap.HiveCombos) do
+			const hc = snap.HiveCombos[i]
+			if hc.IsConditional then
+				table.insert(
+					lines,
+					string.format(
+						"  %s [%s]: %dx (%.1f/m)",
+						hc.DisplayName,
+						hc.ConditionLabel,
+						hc.Triggers,
+						hc.RatePerMin
+					)
+				)
+			else
+				table.insert(lines, `  {hc.DisplayName} [Always Active]`)
+			end
+		end
+	end
+
+	if #snap.Passives > 0 then
+		if #lines > 0 then
+			table.insert(lines, "")
+		end
+		table.insert(lines, "Passives:")
+		for i = 1, math.min(10, #snap.Passives) do
+			const p = snap.Passives[i]
+			const prog = if p.MaxProgress > 0 then ` ({p.Progress}/{p.MaxProgress})` else ""
+			table.insert(lines, string.format("  %s: %dx (%.1f/hr)%s", p.Name, p.Triggers, p.RatePerHr, prog))
+		end
+	end
+
+	if #lines == 0 then
+		return "```\nNo active Hive Combos or Passives detected\n```"
+	end
+	return "```\n" .. truncate(table.concat(lines, "\n"), 980) .. "\n```"
+end
+
+const function resolve_status_thumbnail(snap: Tracker.TrackerSnapshot): string?
+	-- Prefer Top Honey Bee's real BSS Thumbnail; fallback to current Field's real BSS icon
+	if #snap.Bees > 0 then
+		const top = snap.Bees[1]
+		const vis = BssIcons.GetBeeVisual(top.Key, top.GiftedCount > 0)
+		const id = vis.ThumbId or vis.FaceId
+		if id then
+			const url = BssIcons.GetThumbUrl(id, "150x150")
+			if url then
+				return url
+			end
+		end
+	end
+
+	const field_name = State.FarmingFieldName or State.FieldName
+	if field_name then
+		const fspec = BssIcons.GetFieldIcon(field_name)
+		if fspec.AssetId then
+			return BssIcons.GetThumbUrl(fspec.AssetId, "150x150")
+		end
+	end
+	return nil
+end
+
+const function send_status_update(url: string, is_test: boolean?): boolean
+	if not is_valid_url(url) then
+		return false
+	end
+
 	const data = Remotes.Cache()
 	const now = workspace:GetServerTimeNow()
 	const elapsed = math.max(1, os.clock() - session_start)
 	const cur_honey = honey_val.Value
 	const gained = math.max(0, cur_honey - session_start_honey)
 	const per_hour = gained / elapsed * 3600
+	const snap = Tracker.GetSnapshot()
 
-	const fields: { { name: string, value: string, inline: boolean } } = {
-		{ name = "Honey Per Hour:", value = FormatNum(per_hour), inline = true },
-		{ name = "Session Honey:", value = FormatNum(gained), inline = true },
-		{ name = "Uptime:", value = FormatTime(elapsed), inline = true },
-	}
-
-	if StateConfig.webhook_nectars then
-		const n_lines: { string } = {}
-		for _, meta in NECTAR_META do
-			const tile = GetBuffTile(`{meta.Name} Nectar`)
-			const rem = if tile then math.max(0, tile.TimerStart + tile.TimerDur - now) else 0
-			if rem > 0 then
-				table.insert(n_lines, `{meta.Emoji} {FormatTime(rem)}`)
-			end
+	const active_nectars: { StatusCardRenderer.StatusNectar } = {}
+	for _, nname in NECTAR_NAMES do
+		const tile = GetBuffTile(`{nname} Nectar`)
+		const rem = if tile then math.max(0, tile.TimerStart + tile.TimerDur - now) else 0
+		if rem > 0 then
+			table.insert(active_nectars, { Name = nname, Remaining = rem })
 		end
-		table.insert(fields, {
-			name = "Nectars:",
-			value = if #n_lines > 0 then table.concat(n_lines, "\n") else "None",
-			inline = true,
-		})
 	end
 
-	if StateConfig.webhook_planters then
-		const planters = GetPlanters()
-		const p_lines: { string } = {}
-		for i = 1, 3 do
-			const planter = planters[i]
-			if planter then
-				const field = FindField(planter.Pos) or ""
-				const f_icon = FIELD_EMOJI[field] or "🌱"
-				const p_icon = PLANTER_EMOJI[planter.Type] or "🪴"
-				const pct = math.floor((planter.GrowthPercent or 0) * 100 + 0.5)
-				table.insert(p_lines, `{f_icon} {p_icon} {pct}%`)
-			end
+	const active_planters: { StatusCardRenderer.StatusPlanter } = {}
+	const planters = GetPlanters()
+	for i = 1, 3 do
+		const pl = planters[i]
+		if pl then
+			const field = FindField(pl.Pos) or "Unknown"
+			const pct = math.floor((pl.GrowthPercent or 0) * 1000) / 10
+			table.insert(active_planters, { Type = pl.Type, Field = field, Pct = pct })
 		end
-		table.insert(fields, {
-			name = "Planters:",
-			value = if #p_lines > 0 then table.concat(p_lines, "\n") else "None",
-			inline = true,
-		})
 	end
 
-	if StateConfig.webhook_drives then
-		const red = DigitalBeeConstants.GetDriveEnhancementCount(data, "RedDrive")
-		const white = DigitalBeeConstants.GetDriveEnhancementCount(data, "WhiteDrive")
-		const blue = DigitalBeeConstants.GetDriveEnhancementCount(data, "BlueDrive")
-		const glitched = DigitalBeeConstants.GetDriveEnhancementCount(data, "GlitchedDrive")
-		table.insert(fields, {
-			name = "Drives:",
-			value = table.concat({
-				`🔴 x{red}`,
-				`⚪ x{white}`,
-				`🔵 x{blue}`,
-				`🌈 x{glitched}`,
-			}, "\n"),
-			inline = true,
-		})
-	end
+	const red_d = DigitalBeeConstants.GetDriveEnhancementCount(data, "RedDrive")
+	const white_d = DigitalBeeConstants.GetDriveEnhancementCount(data, "WhiteDrive")
+	const blue_d = DigitalBeeConstants.GetDriveEnhancementCount(data, "BlueDrive")
+	const glitch_d = DigitalBeeConstants.GetDriveEnhancementCount(data, "GlitchedDrive")
 
-	if StateConfig.webhook_balloon then
-		const balloon = data.HiveBalloon
-		const balloon_pol = if balloon then balloon.Pollen or 0 else 0
-		const blessing = GetBuffTile("Balloon Blessing")
-		if balloon_pol > 0 or blessing then
-			const bless_str = if blessing then `x{blessing.Combo or 1}` else "None"
+	const balloon = data.HiveBalloon
+	const balloon_pol = if balloon then balloon.Pollen or 0 else 0
+	const blessing_tile = GetBuffTile("Balloon Blessing")
+	const balloon_bless = if blessing_tile then (blessing_tile.Combo or 1) else 0
+
+	const dapper_items, dapper_next = collect_dapper_shop()
+	const dapper_reset_in = if dapper_next then math.max(0, dapper_next - os.time()) else nil
+
+	const use_card = StateConfig.webhook_status_card ~= false
+	const fields: { { name: string, value: string, inline: boolean } } = {}
+
+	-- When PNG Status Card is OFF, include full text summary fields; when ON, PNG card renders all game icons cleanly!
+	if not use_card then
+		table.insert(fields, { name = "Honey Per Hour:", value = FormatNum(per_hour), inline = true })
+		table.insert(fields, { name = "Session Honey:", value = FormatNum(gained), inline = true })
+		table.insert(fields, { name = "Uptime:", value = FormatTime(elapsed), inline = true })
+
+		if StateConfig.webhook_nectars then
+			const n_lines: { string } = {}
+			for _, n in active_nectars do
+				table.insert(n_lines, `**{n.Name}**: {FormatTime(n.Remaining)}`)
+			end
+			table.insert(fields, {
+				name = "Nectars:",
+				value = if #n_lines > 0 then table.concat(n_lines, "\n") else "None",
+				inline = true,
+			})
+		end
+
+		if StateConfig.webhook_planters then
+			const p_lines: { string } = {}
+			for _, pl in active_planters do
+				table.insert(p_lines, `**{pl.Type}** ({pl.Field}) {math.floor(pl.Pct + 0.5)}%`)
+			end
+			table.insert(fields, {
+				name = "Planters:",
+				value = if #p_lines > 0 then table.concat(p_lines, "\n") else "None",
+				inline = true,
+			})
+		end
+
+		if StateConfig.webhook_drives then
+			table.insert(fields, {
+				name = "Drives:",
+				value = table.concat({
+					`Red: x{red_d}`,
+					`White: x{white_d}`,
+					`Blue: x{blue_d}`,
+					`Glitched: x{glitch_d}`,
+				}, "\n"),
+				inline = true,
+			})
+		end
+
+		if StateConfig.webhook_balloon and (balloon_pol > 0 or balloon_bless > 0) then
 			table.insert(fields, {
 				name = "Hive Balloon:",
-				value = `🎈 {FormatNum(balloon_pol)} ({bless_str})`,
+				value = `{FormatNum(balloon_pol)} (x{balloon_bless})`,
+				inline = false,
+			})
+		end
+
+		if StateConfig.webhook_dappershop then
+			table.insert(fields, {
+				name = "Dapper Shop:",
+				value = truncate(format_dapper_shop_text(dapper_items, dapper_next), 1000),
 				inline = false,
 			})
 		end
 	end
 
-	if StateConfig.webhook_dappershop then
-		const shop_text = format_dapper_shop()
+	if StateConfig.webhook_bee_tracker ~= false then
 		table.insert(fields, {
-			name = "Dapper Shop:",
-			value = truncate(shop_text, 1000),
+			name = "Top Bees (Est. Honey):",
+			value = format_bees_block(snap),
+			inline = false,
+		})
+	end
+
+	if StateConfig.webhook_combo_tracker ~= false then
+		table.insert(fields, {
+			name = "Combo Triggers (Hive Combos & Passives):",
+			value = format_combos_block(snap),
 			inline = false,
 		})
 	end
@@ -550,14 +646,51 @@ const function build_status_embed(is_test: boolean?): { [string]: any }
 		end
 	end
 
-	return {
+	const thumb_url = resolve_status_thumbnail(snap)
+	const embed: { [string]: any } = {
 		author = {
-			name = `Honey Update - {executor_name()}`,
-			icon_url = GetUrl("icon.png"),
+			name = `Honey Update - {get_player_label()} ({executor_name()})`,
+			icon_url = get_bss_avatar_url(),
 		},
 		color = 0x2B2D31,
 		fields = fields,
+		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 	}
+	if thumb_url then
+		embed.thumbnail = { url = thumb_url }
+	end
+
+	if use_card then
+		const card_payload: StatusCardRenderer.StatusCardPayload = {
+			Title = `HONEY UPDATE - {get_player_label()}`,
+			HoneyPerHour = per_hour,
+			SessionHoney = gained,
+			Uptime = elapsed,
+			BalloonPollen = balloon_pol,
+			BalloonBlessing = balloon_bless,
+			ShowNectars = StateConfig.webhook_nectars ~= false,
+			Nectars = active_nectars,
+			ShowPlanters = StateConfig.webhook_planters ~= false,
+			Planters = active_planters,
+			ShowDrives = StateConfig.webhook_drives ~= false,
+			Drives = { Red = red_d, White = white_d, Blue = blue_d, Glitched = glitch_d },
+			ShowDapper = StateConfig.webhook_dappershop ~= false,
+			DapperItems = dapper_items,
+			DapperResetIn = dapper_reset_in,
+			ShowBees = StateConfig.webhook_bee_tracker ~= false,
+			TopBees = snap.Bees,
+			ShowCombos = StateConfig.webhook_combo_tracker ~= false,
+			HiveCombos = snap.HiveCombos,
+			Passives = snap.Passives,
+		}
+
+		-- Preload real original BSS 50x50 game icon PNGs (cached on disk after first fetch)
+		BssIcons.PreloadSprites(StatusCardRenderer.CollectNeededAssetIds(card_payload))
+		const png = StatusCardRenderer.Render(card_payload)
+		return send_embed_with_png(url, embed, png, "status.png", "Failed to send status card webhook:")
+	end
+
+	return send_embeds(url, { embed }, "Failed to send webhook:")
 end
 
 const function collect_sticker_counts(data: any): { [number]: number }
@@ -688,24 +821,31 @@ const function poll_watchers()
 		end
 
 		if #newly_done > 0 then
-			send_embeds(url, {
-				{
-					author = { name = `Quest Completed - {get_player_label()}`, icon_url = GetUrl("icon.png") },
-					description = table.concat(newly_done, "\n"),
-					color = 0x22C55E,
-					timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-				},
-			}, "Failed to send quest webhook:")
+			const quest_icon = BssIcons.GetThumbUrl(BssIcons.KNOWN_BUFF_IDS.Ticket, "150x150")
+			const embed: { [string]: any } = {
+				author = { name = `Quest Completed - {get_player_label()}`, icon_url = get_bss_avatar_url() },
+				description = table.concat(newly_done, "\n"),
+				color = 0x22C55E,
+				timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+			}
+			if quest_icon then
+				embed.thumbnail = { url = quest_icon }
+			end
+			send_embeds(url, { embed }, "Failed to send quest webhook:")
 		end
 	end
 
 	if StateConfig.webhook_stickers then
 		const cur = collect_sticker_counts(data)
 		const gained: { string } = {}
+		local first_sticker_name: string? = nil
 		for tid, count in cur do
 			const prev = seen_stickers[tid] or 0
 			if count > prev then
 				const name = sticker_id_to_name[tid] or `Sticker #{tid}`
+				if not first_sticker_name then
+					first_sticker_name = name
+				end
 				const delta = count - prev
 				table.insert(gained, if delta > 1 then `{name} x{delta}` else name)
 			end
@@ -713,60 +853,75 @@ const function poll_watchers()
 		seen_stickers = cur
 
 		if #gained > 0 then
-			send_embeds(url, {
-				{
-					author = { name = `New Sticker - {get_player_label()}`, icon_url = GetUrl("icon.png") },
-					description = table.concat(gained, "\n"),
-					color = 0xF59E0B,
-					timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-				},
-			}, "Failed to send sticker webhook:")
+			const st_spec = if first_sticker_name then BssIcons.GetStickerIcon(first_sticker_name) else nil
+			const st_url = if st_spec and st_spec.AssetId then BssIcons.GetThumbUrl(st_spec.AssetId, "150x150") else nil
+			const embed: { [string]: any } = {
+				author = { name = `New Sticker - {get_player_label()}`, icon_url = get_bss_avatar_url() },
+				description = table.concat(gained, "\n"),
+				color = 0xF59E0B,
+				timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+			}
+			if st_url then
+				embed.thumbnail = { url = st_url }
+			end
+			send_embeds(url, { embed }, "Failed to send sticker webhook:")
 		end
 	end
 
 	if StateConfig.webhook_beequips then
 		const cur_map = collect_beequip_map(data)
 		const gained_lines: { string } = {}
+		local first_bq_type: string? = nil
 		for tag, file in cur_map do
 			if not seen_beequips[tag] then
 				seen_beequips[tag] = true
 				const bq_type = file.T or "Unknown"
+				if not first_bq_type then
+					first_bq_type = bq_type
+				end
 				const def = BeequipTypes[bq_type]
 				const display = if def and def.DisplayName then def.DisplayName else bq_type
 				const quality = file:GetQuality() or 0.5
 				const pot = math.floor(quality * 50 + 0.5) / 10
 				const waxes = file:GetWaxUseCount() or 0
-				table.insert(
-					gained_lines,
-					string.format("🔹 **%s** - %.1f potential (%d waxes)", display, pot, waxes)
-				)
+				table.insert(gained_lines, string.format("- **%s** - %.1f potential (%d waxes)", display, pot, waxes))
 			end
 		end
 
 		if #gained_lines > 0 then
-			send_embeds(url, {
-				{
-					author = { name = `New Beequip - {get_player_label()}`, icon_url = GetUrl("icon.png") },
-					description = truncate(table.concat(gained_lines, "\n"), 1800),
-					color = 0xA855F7,
-					timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-				},
-			}, "Failed to send beequip webhook:")
+			const bq_spec = if first_bq_type then BssIcons.GetBeequipIcon(first_bq_type) else nil
+			const bq_url = if bq_spec and bq_spec.AssetId then BssIcons.GetThumbUrl(bq_spec.AssetId, "150x150") else nil
+			const embed: { [string]: any } = {
+				author = { name = `New Beequip - {get_player_label()}`, icon_url = get_bss_avatar_url() },
+				description = truncate(table.concat(gained_lines, "\n"), 1800),
+				color = 0xA855F7,
+				timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+			}
+			if bq_url then
+				embed.thumbnail = { url = bq_url }
+			end
+			send_embeds(url, { embed }, "Failed to send beequip webhook:")
 		end
 	end
 
 	if StateConfig.webhook_dappershop then
-		const shop_text, next_update = format_dapper_shop()
+		const items, next_update = collect_dapper_shop()
 		if next_update and last_dapper_update and next_update > last_dapper_update + 10 then
 			last_dapper_update = next_update
-			send_embeds(url, {
-				{
-					author = { name = "Dapper Bear Shop Restocked", icon_url = GetUrl("icon.png") },
-					description = truncate(shop_text, 1800),
-					color = 0x14B8A6,
-					timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-				},
-			}, "Failed to send Dapper Shop webhook:")
+			const first_spec = if items[1] then BssIcons.GetBeequipIcon(items[1].RawType) else nil
+			const first_url = if first_spec and first_spec.AssetId
+				then BssIcons.GetThumbUrl(first_spec.AssetId, "150x150")
+				else nil
+			const embed: { [string]: any } = {
+				author = { name = "Dapper Bear Shop Restocked", icon_url = get_bss_avatar_url() },
+				description = truncate(format_dapper_shop_text(items, next_update), 1800),
+				color = 0x14B8A6,
+				timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+			}
+			if first_url then
+				embed.thumbnail = { url = first_url }
+			end
+			send_embeds(url, { embed }, "Failed to send Dapper Shop webhook:")
 		elseif next_update and not last_dapper_update then
 			last_dapper_update = next_update
 		end
@@ -889,7 +1044,7 @@ const function build_graph_payload(): GraphRenderer.GraphPayload
 			const pname = if ptype and ptype.DisplayName then ptype.DisplayName else pl.Type
 			const field = FindField(pl.Pos) or "Unknown"
 			const pct = math.floor((pl.GrowthPercent or 0) * 1000) / 10
-			table.insert(planters_list, { Name = pname, Field = field, Pct = pct })
+			table.insert(planters_list, { Name = pname, RawType = pl.Type, Field = field, Pct = pct })
 		end
 	end
 
@@ -898,6 +1053,8 @@ const function build_graph_payload(): GraphRenderer.GraphPayload
 
 	const scurve_copy: { GraphRenderer.SessionPoint } = table.clone(session_curve)
 	table.insert(scurve_copy, { Time = now_unix, Honey = session_gained })
+
+	const snap = Tracker.GetSnapshot()
 
 	return {
 		PlayerName = get_player_label(),
@@ -928,6 +1085,9 @@ const function build_graph_payload(): GraphRenderer.GraphPayload
 			Planters = Stats.Planters,
 			Windy = Stats.Windy,
 		},
+		TopBees = snap.Bees,
+		HiveCombos = snap.HiveCombos,
+		Passives = snap.Passives,
 	}
 end
 
@@ -945,14 +1105,28 @@ const function reset_graph_hour()
 	table.clear(minute_gains)
 end
 
+const function send_graph_png(url: string, author_name: string, err_msg: string): boolean
+	const payload = build_graph_payload()
+	BssIcons.PreloadSprites(GraphRenderer.CollectNeededAssetIds(payload))
+	const png = GraphRenderer.Render(payload)
+	const embed: { [string]: any } = {
+		author = {
+			name = author_name,
+			icon_url = get_bss_avatar_url(),
+		},
+		color = 0x1C1E23,
+		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+	}
+	return send_embed_with_png(url, embed, png, "graph.png", err_msg)
+end
+
 const function send_hourly_graph()
 	const url = StateConfig.webhook_graph_url
 	if not StateConfig.webhook_graph or not is_valid_url(url) then
 		return
 	end
 
-	const png = GraphRenderer.Render(build_graph_payload())
-	send_png_embed(url, png, `Hourly Report - {get_player_label()}`, "Failed to send hourly graph:")
+	send_graph_png(url, `Hourly Report - {get_player_label()}`, "Failed to send hourly graph:")
 
 	if StateConfig.enable_websocket then
 		Websocket.Send({
@@ -1000,7 +1174,7 @@ const function SendTest()
 	end
 
 	task.spawn(function()
-		const ok = send_embeds(url, { build_status_embed(true) }, "Failed to send test webhook:")
+		const ok = send_status_update(url, true)
 		if ok then
 			notify("Webhook", "Test webhook sent successfully", { Type = "success" })
 		else
@@ -1019,8 +1193,7 @@ const function SendGraphTest()
 	end
 
 	task.spawn(function()
-		const png = GraphRenderer.Render(build_graph_payload())
-		const ok = send_png_embed(url, png, `Graph Test - {get_player_label()}`, "Failed to send test graph:")
+		const ok = send_graph_png(url, `Graph Test - {get_player_label()}`, "Failed to send test graph:")
 		if ok then
 			notify("Graph Webhook", "Test graph PNG sent successfully", { Type = "success" })
 		else
@@ -1049,7 +1222,7 @@ const function Refresh()
 				end
 
 				if is_valid_url(StateConfig.webhook_url) then
-					send_embeds(StateConfig.webhook_url, { build_status_embed(false) }, "Failed to send webhook:")
+					send_status_update(StateConfig.webhook_url, false)
 				end
 			end
 		end)
@@ -1108,13 +1281,13 @@ const function SendDisconnect(reason: string?)
 
 	const body = HttpService:JSONEncode({
 		username = "Atlas BSS",
-		avatar_url = GetUrl("icon.png"),
+		avatar_url = get_bss_avatar_url(),
 		content = content,
 		embeds = {
 			{
 				author = {
 					name = `Disconnected - {get_player_label()}`,
-					icon_url = GetUrl("icon.png"),
+					icon_url = get_bss_avatar_url(),
 				},
 				description = reason or "Lost connection to Roblox server",
 				color = 0xEF4444,
