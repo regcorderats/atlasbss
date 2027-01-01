@@ -21,7 +21,8 @@ const CoreStats = Services.LocalPlayer.CoreStats
 const Capacity = CoreStats.Capacity
 const Pollen = CoreStats.Pollen
 
-const LINK_TOKEN_THRESHOLD = 6
+const LINK_TOKEN_THRESHOLD = 12
+const AVOID_TARGET_RADIUS = 8
 
 type CandidateTarget = {
 	ID: number,
@@ -165,13 +166,15 @@ Manager.Add("precise_avoid", function(context)
 
 	const scorching_active = StateConfig.scorching and GetBuffInfo("Scorching Star Aura") ~= nil
 	const need_precision = prec_combo < 10 or prec_rem <= StateConfig.precise_refresh_sec
-	const need_red_boost = red_combo < 10 or red_rem <= 8
-	const need_focus = focus_combo < 10 or focus_rem <= 8
+	const field_color = FieldColors[field]
+	const red_useful = field_color == nil or field_color == "Red"
+
+	-- Red Boost lasts 15s max, Focus lasts 20s max: refresh proactively before stacks drop
+	const need_red_boost = red_useful and (red_combo < 10 or red_rem <= 9)
+	const need_focus = focus_combo < 10 or focus_rem <= 11
 
 	const smart_10x = StateConfig.precise_smart_10x and not need_precision
 	const many_tokens = if smart_10x then count_field_tokens(field) >= LINK_TOKEN_THRESHOLD else false
-	const field_color = FieldColors[field]
-	const red_useful = field_color == nil or field_color == "Red"
 
 	const want_mark = not need_precision
 		and StateConfig.precise_mark
@@ -269,25 +272,36 @@ Manager.Add("precise_avoid", function(context)
 		local action: string?
 		local rank = 0
 
-		-- Decide mode for this bee's 3-target group
+		-- Decide mode for this bee's 3-target group.
+		-- BSS Target Practice:
+		--   3/3 -> Precision + Token Link (0 Focus, 0 Red Boost)
+		--   2/3 -> 2 Focus + 1 Red Boost (and converts + links tokens if standing on target when shot)
+		--   1/3 -> 1 Focus + 2 Red Boost (+ Precise Mark if farthest target on Gifted; converts if standing)
+		--   0/3 -> 3 Red Boosts
 		local mode = "All3"
 		if need_precision then
 			mode = "All3"
-		elseif convert then
-			if want_mark and g.AllCount == 3 and g.MarkTarget and not g.AnyNonMarkTouched then
-				mode = "Purple"
-			else
-				mode = "All3"
-			end
-		elseif smart_10x and many_tokens and not want_mark then
-			-- Act as a Token Link vacuum when 6+ tokens are on the field
-			mode = "All3"
 		elseif want_mark and g.AllCount == 3 and g.MarkTarget and not g.AnyNonMarkTouched then
-			-- Gifted Precise Mark (1/3): grants Precise Mark + 1 Focus + 2 Red Boosts
+			-- Gifted Precise Mark (1/3): grants Precise Mark + 1 Focus + 2 Red Boosts (+ converts if bag >= threshold)
 			mode = "Purple"
-		elseif smart_10x and not many_tokens and red_useful and need_red_boost then
-			-- Intentionally miss 1-2 targets to generate Red Boost (and 1 Focus if touching 1)
-			mode = "Partial"
+		elseif smart_10x then
+			if need_red_boost then
+				if not convert and not need_focus and red_combo < 7 then
+					mode = "MissAll"
+				else
+					mode = "Single"
+				end
+			elseif need_focus then
+				mode = "TwoOf3"
+			elseif many_tokens then
+				-- Both Focus & Red Boost are healthy (10x) and field is flooded with 12+ tokens:
+				-- use 3/3 as a Token Link vacuum + top off Precision.
+				mode = "All3"
+			else
+				-- Proactively refresh 1 Focus + 2 Red Boosts (and convert if bag >= threshold)
+				-- instead of running unnecessary 3/3 when Precision still has plenty of time left.
+				mode = "Single"
+			end
 		end
 
 		if mode == "Purple" then
@@ -301,13 +315,20 @@ Manager.Add("precise_avoid", function(context)
 				context.Avoid = avoid
 				for _, u in g.AllUntouchedPos do
 					if u.ID ~= mt.ID then
-						avoid[u.Pos] = 8
+						avoid[u.Pos] = AVOID_TARGET_RADIUS
 					end
 				end
 			end
-		elseif mode == "Partial" then
-			if g.TouchedCount == 0 and (need_focus or red_combo >= 5) then
-				-- Touch only 1 nearest target (1 Focus + 2 missed Red Boosts)
+		elseif mode == "MissAll" then
+			-- Avoid all 3 targets so all 3 spawn Red Boost tokens
+			const avoid = context.Avoid or {}
+			context.Avoid = avoid
+			for _, u in g.AllUntouchedPos do
+				avoid[u.Pos] = AVOID_TARGET_RADIUS
+			end
+		elseif mode == "Single" then
+			if g.TouchedCount == 0 then
+				-- Touch only 1 nearest target (1 Focus + 2 Red Boosts; stands to convert if bag >= threshold)
 				local nearest_c: CandidateTarget?
 				for _, c in g.Untouched do
 					if not nearest_c or c.DistSq < nearest_c.DistSq then
@@ -317,22 +338,69 @@ Manager.Add("precise_avoid", function(context)
 				if nearest_c then
 					target = nearest_c
 					action = "Single"
-					rank = 1
+					rank = if convert then 4 else 2
 
 					const avoid = context.Avoid or {}
 					context.Avoid = avoid
 					for _, u in g.AllUntouchedPos do
 						if u.ID ~= nearest_c.ID then
-							avoid[u.Pos] = 6
+							avoid[u.Pos] = AVOID_TARGET_RADIUS
 						end
 					end
 				end
 			else
-				-- Already touched 1 target (or Red Boost < 5): skip & avoid remaining targets so they drop Red Boost
+				-- Already touched 1 target: avoid remaining targets so they drop Red Boost
 				const avoid = context.Avoid or {}
 				context.Avoid = avoid
 				for _, u in g.AllUntouchedPos do
-					avoid[u.Pos] = 6
+					avoid[u.Pos] = AVOID_TARGET_RADIUS
+				end
+			end
+		elseif mode == "TwoOf3" then
+			-- Touch up to 2 targets (2 Focus + 1 Red Boost), strictly leaving at least 1 untouched
+			const remaining_untouched = g.AllCount - g.TouchedCount
+			if g.TouchedCount < 2 and remaining_untouched > 1 then
+				-- Leave the farthest target untouched and pick the nearest among the other(s)
+				local farthest_id: number?
+				local farthest_dist = -1
+				for _, c in g.Untouched do
+					if c.DistSq > farthest_dist then
+						farthest_dist = c.DistSq
+						farthest_id = c.ID
+					end
+				end
+
+				local nearest_c: CandidateTarget?
+				for _, c in g.Untouched do
+					if c.ID ~= farthest_id and (not nearest_c or c.DistSq < nearest_c.DistSq) then
+						nearest_c = c
+					end
+				end
+				if not nearest_c then
+					nearest_c = g.Untouched[1]
+				end
+
+				if nearest_c then
+					target = nearest_c
+					action = "TwoOf3"
+					rank = if g.TouchedCount > 0 then 4 else (if convert then 3 else 2)
+
+					if farthest_id and farthest_id ~= nearest_c.ID then
+						const avoid = context.Avoid or {}
+						context.Avoid = avoid
+						for _, u in g.AllUntouchedPos do
+							if u.ID == farthest_id then
+								avoid[u.Pos] = AVOID_TARGET_RADIUS
+							end
+						end
+					end
+				end
+			else
+				-- Already touched 2 targets: avoid the last target so it drops Red Boost instead of 3/3
+				const avoid = context.Avoid or {}
+				context.Avoid = avoid
+				for _, u in g.AllUntouchedPos do
+					avoid[u.Pos] = AVOID_TARGET_RADIUS
 				end
 			end
 		else

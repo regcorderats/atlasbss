@@ -151,7 +151,7 @@ Manager.Add("precise", function(context)
 
 			return true
 		end
-	elseif data.Action == "All3" or convert then
+	elseif data.Action == "All3" then
 		-- stylua: ignore start
 		const field = State.FieldName
 		if not field then return false end
@@ -263,18 +263,119 @@ Manager.Add("precise", function(context)
 				end
 			end
 		end
-	else
-		const cur_entry = if id then Bucket[id] else nil
-		if cur_entry and id and not context.Avoid then
-			const glide_res = Glide.GlideToPrecise(nearest, Bucket, id, cur_entry.End, nil, false)
-			if glide_res == "cancelled" or glide_res == "touched" then
-				return false
+	elseif data.Action == "TwoOf3" then
+		-- Touch up to 2 targets in this bee's group (2 Focus + 1 Red Boost), strictly leaving >= 1 untouched
+		-- stylua: ignore start
+		const field = State.FieldName
+		if not field then return false end
+		-- stylua: ignore end
+
+		const root = State.Root
+		const end_time = os.clock() + 4.5
+
+		while nearest and id and os.clock() < end_time do
+			local group_total = 0
+			local touched_count = 0
+			for i, instance in Bucket do
+				if (target_group == nil or (Group[i] or i) == target_group) and instance.Field == field then
+					group_total += 1
+					if instance.Touched or Collected[i] then
+						touched_count += 1
+					end
+				end
+			end
+
+			const will_be_second = touched_count + 1 >= 2 or group_total - (touched_count + 1) <= 1
+			convert = StateConfig.convert_precise_stand
+				and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
+			const stay_in_disk = will_be_second and convert
+
+			const cur_entry = Bucket[id]
+			if cur_entry and not cur_entry.Touched and not Collected[id] then
+				if not FarmParticle(nearest, 3, Bucket, id, nil, true, nil, nil, nil, stay_in_disk) then
+					return false
+				end
+			end
+
+			-- Recount after touching this target
+			group_total = 0
+			touched_count = 0
+			const next_candidates: { TargetChoice } = {}
+			const now = os.clock()
+			const live_speed = math.max(1, State.Humanoid.WalkSpeed)
+
+			for i, instance in Bucket do
+				if (target_group == nil or (Group[i] or i) == target_group) and instance.Field == field then
+					group_total += 1
+					if instance.Touched or Collected[i] then
+						touched_count += 1
+					elseif not (context.Avoid and Hit(context.Avoid, root.Position, instance.Position)) then
+						const dist = horiz_dist(root.Position, instance.Position)
+						const edge_dist = math.max(0, dist - 3.5)
+						if instance.End - now - 0.15 >= edge_dist / live_speed then
+							table.insert(next_candidates, { ID = i, Pos = instance.Position })
+						end
+					end
+				end
+			end
+
+			-- Stop once 2 targets are touched OR only 1 untouched target remains (never touch 3/3!)
+			if touched_count >= 2 or group_total - touched_count <= 1 or #next_candidates == 0 then
+				convert = StateConfig.convert_precise_stand
+					and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
+
+				if convert then
+					context.Priority = Manager.Priorities.precise_avoid
+					State.Humanoid:Move(Vector3.zero, false)
+
+					WaitWhile(function()
+						return not context.Cancelled and not context.Cancelled2 and id ~= nil and Bucket[id] ~= nil
+					end, 4)
+				end
+
+				return true
+			end
+
+			const chosen_next = pick_tour_order(root.Position, next_candidates, context.Avoid)
+			if chosen_next then
+				nearest = chosen_next.Pos
+				id = chosen_next.ID
+			else
+				return true
 			end
 		end
+	else
+		-- Action == "Single" (1/3): touch 1 target (1 Focus + 2 Red Boosts); stand in it if converting
+		const cur_entry = if id then Bucket[id] else nil
+		convert = StateConfig.convert_precise_stand
+			and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
 
-		if FarmParticle(nearest, 3, Bucket, id, nil, true) then
+		if cur_entry and id and not context.Avoid then
+			const glide_res = Glide.GlideToPrecise(nearest, Bucket, id, cur_entry.End, nil, convert)
+			if glide_res == "cancelled" then
+				return false
+			elseif glide_res ~= "touched" then
+				if not FarmParticle(nearest, 3, Bucket, id, nil, true, nil, nil, nil, convert) then
+					return false
+				end
+			end
+		elseif not FarmParticle(nearest, 3, Bucket, id, nil, true, nil, nil, nil, convert) then
 			return false
 		end
+
+		convert = StateConfig.convert_precise_stand
+			and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
+
+		if convert then
+			context.Priority = Manager.Priorities.precise_avoid
+			State.Humanoid:Move(Vector3.zero, false)
+
+			WaitWhile(function()
+				return not context.Cancelled and not context.Cancelled2 and id ~= nil and Bucket[id] ~= nil
+			end, 4)
+		end
+
+		return true
 	end
 
 	return true
