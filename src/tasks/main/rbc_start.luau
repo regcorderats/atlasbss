@@ -38,6 +38,12 @@ Manager.Add("rbc_start", function(context)
 		return false
 	end
 
+	const pending_until = State.RoboBearPendingUntil
+	if pending_until ~= nil and os.clock() < pending_until then
+		task.wait(0.15)
+		return false
+	end
+
 	if os.clock() < next_wake then
 		return true
 	end
@@ -81,16 +87,17 @@ Manager.Add("rbc_start", function(context)
 		return false
 	end
 
-	if context.Cancelled then
+	if context.Cancelled or Dialog.Visible or is_prompt_open() or RBC.IsActive() then
 		return false
 	end
 	failures = 0
 
 	State.TalkingToRoboBear = os.clock()
+	next_wake = os.clock() + 5
 	Remotes.Button("NPCs", nil, Player, model)
 
 	WaitWhile(function()
-		return not context.Cancelled and not Dialog.Visible and not is_prompt_open()
+		return not context.Cancelled and not Dialog.Visible and not is_prompt_open() and not RBC.IsActive()
 	end, 4)
 
 	-- Hand control to priority #3 rbc task while dialog/prompts open for Round 1

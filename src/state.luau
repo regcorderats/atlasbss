@@ -125,6 +125,7 @@ export type State = {
 	StopDig: boolean?,
 	Gyro: BodyGyro?,
 	TalkingToRoboBear: number?,
+	RoboBearPendingUntil: number?,
 
 	Console: Types.Console?,
 	Notify: Types.Notify?,

@@ -95,16 +95,17 @@ const function run_between_rounds(context: Types.Context, data: Types.ClientStat
 		return false
 	end
 
-	if context.Cancelled then
+	if context.Cancelled or Dialog.Visible or is_prompt_open() or RBC.IsRoundRunning() then
 		return false
 	end
 	between_failures = 0
 
 	State.TalkingToRoboBear = os.clock()
+	next_between_retry = os.clock() + 4
 	Remotes.Button("NPCs", nil, Player, model)
 
 	WaitWhile(function()
-		return not context.Cancelled and not Dialog.Visible and not is_prompt_open()
+		return not context.Cancelled and not Dialog.Visible and not is_prompt_open() and not RBC.IsRoundRunning()
 	end, 4)
 
 	return false
@@ -209,22 +210,30 @@ Manager.Add("rbc", function(context)
 
 	const data = Remotes.Cache()
 	const challenge = RBC.GetActiveChallenge(data)
+	const pending_until = State.RoboBearPendingUntil
+	const is_pending = pending_until ~= nil and os.clock() < pending_until
 
 	if not challenge then
 		const talking = State.TalkingToRoboBear
-		if talking and os.clock() - talking < 3.5 then
+		if is_pending or (talking and os.clock() - talking < 3.5) then
 			task.wait(0.15)
 			return false
 		end
 
+		State.RoboBearPendingUntil = nil
 		Manager.EnabledTasks.rbc = nil
 		return true
 	end
 
 	if not RBC.IsRoundRunning(data) then
+		if is_pending then
+			task.wait(0.15)
+			return false
+		end
 		return run_between_rounds(context, data)
 	end
 
+	State.RoboBearPendingUntil = nil
 	between_failures = 0
 	next_between_retry = 0
 

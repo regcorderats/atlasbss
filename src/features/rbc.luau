@@ -603,11 +603,13 @@ const function ProcessUpgrades(upgrade_options: { any })
 	end
 
 	if best_buy_idx then
+		State.RoboBearPendingUntil = os.clock() + 5
 		Remotes.Event.RoboBearUpgradeSelect(best_buy_idx)
 		return
 	end
 
 	if best_lock_idx then
+		State.RoboBearPendingUntil = os.clock() + 5
 		Remotes.Event.RoboBearUpgradeLock(best_lock_idx, true)
 		task.wait(0.35)
 	end
@@ -618,11 +620,13 @@ const function ProcessUpgrades(upgrade_options: { any })
 	then
 		const reroll_cost = Remotes.RoboBearConstants.GetUpgradeRerollCost(challenge.RoundUpgradeRerolls or 0, round)
 		if cogs >= reroll_cost + 8 then
+			State.RoboBearPendingUntil = os.clock() + 5
 			Remotes.Event.RoboBearReroll()
 			return
 		end
 	end
 
+	State.RoboBearPendingUntil = os.clock() + 5
 	Remotes.Event.RoboBearRoundStart()
 end
 
@@ -674,7 +678,10 @@ const function SetPromptListeners(enabled: boolean)
 		Listeners.Disconnect("rbc_quest_sel")
 		Listeners.Disconnect("rbc_bee_sel")
 		Listeners.Disconnect("rbc_upg_sel")
+		Listeners.Disconnect("rbc_round_start")
+		Listeners.Disconnect("rbc_round_end")
 		Listeners.Disconnect("rbc_end")
+		State.RoboBearPendingUntil = nil
 		return
 	end
 
@@ -688,6 +695,7 @@ const function SetPromptListeners(enabled: boolean)
 			if not StateConfig.rbc_enabled or not State.Active then
 				return
 			end
+			State.RoboBearPendingUntil = os.clock() + 5
 			prompt_seq += 1
 			const seq = prompt_seq
 			task.spawn(function()
@@ -701,8 +709,10 @@ const function SetPromptListeners(enabled: boolean)
 				end
 
 				if choice == "reroll" then
+					State.RoboBearPendingUntil = os.clock() + 5
 					Remotes.Event.RoboBearReroll()
 				elseif type(choice) == "number" then
+					State.RoboBearPendingUntil = os.clock() + 5
 					Remotes.Event.RoboBearQuestSelect(choice)
 				end
 			end)
@@ -715,6 +725,7 @@ const function SetPromptListeners(enabled: boolean)
 			if not StateConfig.rbc_enabled or not State.Active then
 				return
 			end
+			State.RoboBearPendingUntil = os.clock() + 5
 			prompt_seq += 1
 			const seq = prompt_seq
 			task.spawn(function()
@@ -728,8 +739,10 @@ const function SetPromptListeners(enabled: boolean)
 				end
 
 				if choice == "reroll" then
+					State.RoboBearPendingUntil = os.clock() + 5
 					Remotes.Event.RoboBearReroll()
 				elseif type(choice) == "number" then
+					State.RoboBearPendingUntil = os.clock() + 5
 					Remotes.Event.RoboBearBeeSelect(choice)
 				end
 			end)
@@ -742,6 +755,7 @@ const function SetPromptListeners(enabled: boolean)
 			if not StateConfig.rbc_enabled or not State.Active then
 				return
 			end
+			State.RoboBearPendingUntil = os.clock() + 5
 			prompt_seq += 1
 			const seq = prompt_seq
 			task.spawn(function()
@@ -755,8 +769,23 @@ const function SetPromptListeners(enabled: boolean)
 	)
 
 	Listeners.Add(
+		"rbc_round_start",
+		Events.RoboBearRoundStart.OnClientEvent:Connect(function()
+			State.RoboBearPendingUntil = nil
+		end)
+	)
+
+	Listeners.Add(
+		"rbc_round_end",
+		Events.RoboBearRoundEnd.OnClientEvent:Connect(function()
+			State.RoboBearPendingUntil = nil
+		end)
+	)
+
+	Listeners.Add(
 		"rbc_end",
 		Events.RoboBearChallengeEnd.OnClientEvent:Connect(function()
+			State.RoboBearPendingUntil = nil
 			if not StateConfig.rbc_enabled or not State.Active then
 				return
 			end
