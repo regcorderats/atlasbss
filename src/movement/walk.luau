@@ -13,9 +13,19 @@ const function InAir(character: Model, humanoid: Humanoid): boolean
 	end
 
 	const state = humanoid:GetState()
-	return state == Enum.HumanoidStateType.Freefall
+	return state == Enum.HumanoidStateType.Jumping
+		or state == Enum.HumanoidStateType.Freefall
 		or state == Enum.HumanoidStateType.Landed
 		or character:FindFirstChild("Glider") ~= nil
+end
+
+const function GroundY(pos: Vector3): number
+	const field_pos = State.FieldPosition
+	if field_pos and InAir(State.Character, State.Humanoid) then
+		return math.min(pos.Y, field_pos.Y + 3.5)
+	end
+
+	return pos.Y
 end
 
 const function HorizontalDistanceSquared(from: Vector3, to: Vector3): number
@@ -227,6 +237,7 @@ end
 
 return {
 	InAir = InAir,
+	GroundY = GroundY,
 	HorizontalDistanceSquared = HorizontalDistanceSquared,
 	Stopped = Stopped,
 	Jump = Jump,

@@ -11,6 +11,8 @@ Config.OnChange("avoid_mobs", function(value)
 		return
 	end
 
+	Manager.EnabledTasks.avoid_mobs = true
+
 	for mob in Items.Mob do
 		if mob.Parent and mob:IsA("Model") then
 			const target = mob:FindFirstChild("Target")

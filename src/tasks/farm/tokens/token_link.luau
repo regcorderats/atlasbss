@@ -2,6 +2,7 @@ const Manager = require("@s/core/manager")
 const State = require("@s/state")
 
 const FarmParticle = require("@s/movement").FarmParticle
+const GroundY = require("@s/movement/walk").GroundY
 const CheckRange = require("@s/tasks/farm/utils/check_range")
 const Hit = require("@s/tasks/farm/utils/hit")
 
@@ -20,6 +21,7 @@ Manager.Add("token_link", function(context)
 
 	const root = State.Root
 	const start_pos = root.Position
+	const ref_y = GroundY(start_pos)
 
 	const speed = State.Humanoid.WalkSpeed
 	const now = os.clock()
@@ -28,7 +30,7 @@ Manager.Add("token_link", function(context)
 	local nearestd
 
 	for i, pos in bucket do
-		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+		if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 			continue
 		end
 

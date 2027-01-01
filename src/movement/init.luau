@@ -192,7 +192,7 @@ const function FarmParticle<K, V>(
 		end
 
 		const player_pos = root.Position
-		const pos = if moving then target.Position else target
+		const pos: Vector3 = if moving then (target :: BasePart).Position else target :: Vector3
 
 		const dx = pos.X - player_pos.X
 		const dz = pos.Z - player_pos.Z
@@ -238,6 +238,23 @@ const function FarmParticle<K, V>(
 				RunService.PreRender:Wait()
 				continue
 			elseif remove and bucket and id then
+				const dy = if pos.Y ~= 0 then math.abs(player_pos.Y - pos.Y) else 0
+				if dy > 4.2 then
+					const now = os.clock()
+					const since = near_since or now
+					near_since = since
+
+					if now - since < 0.45 then
+						if distance > 2.25 then
+							humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+						else
+							humanoid:Move(Vector3.zero, false)
+						end
+						RunService.PreRender:Wait()
+						continue
+					end
+				end
+
 				bucket[id] = nil
 				return true
 			else

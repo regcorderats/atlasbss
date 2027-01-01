@@ -139,18 +139,23 @@ const function added(instance: Instance)
 			and (
 				string.find(name, "Ladybug", 1, true)
 				or string.find(name, "Rhino", 1, true)
-				or name == "Spider (Lvl 4)"
+				or string.find(name, "Spider", 1, true)
 				or string.find(name, "Mantis", 1, true)
 				or string.find(name, "Scorpion", 1, true)
-				or name == "Werewolf (Lvl 7)"
+				or string.find(name, "Werewolf", 1, true)
+				or string.find(name, "Nymph", 1, true)
 			)
 		then
-			const target = instance:WaitForChild("Target", 2)
-			if target and target:IsA("ObjectValue") and instance.Parent and Listeners.Get("monsters1") then
-				const value = target.Value
+			if string.find(name, "Nymph", 1, true) then
+				Manager.Cancel("avoid_mobs", true, State.Task2, "Cancelled2", true)
+			else
+				const target = instance:WaitForChild("Target", 2)
+				if target and target:IsA("ObjectValue") and instance.Parent and Listeners.Get("monsters1") then
+					const value = target.Value
 
-				if value and value.Name == Player.Name then
-					Manager.Cancel("avoid_mobs", true, State.Task2, "Cancelled2", true)
+					if value and value.Name == Player.Name then
+						Manager.Cancel("avoid_mobs", true, State.Task2, "Cancelled2", true)
+					end
 				end
 			end
 		end

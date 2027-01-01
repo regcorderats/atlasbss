@@ -5,6 +5,7 @@ const Config = require("@s/core/config")
 const StateConfig = Config.State
 
 const FarmParticle = require("@s/movement").FarmParticle
+const GroundY = require("@s/movement/walk").GroundY
 const CheckRange = require("@s/tasks/farm/utils/check_range")
 const Hit = require("@s/tasks/farm/utils/hit")
 const GetBuffTile = require("@s/remotes").GetBuffTile
@@ -50,6 +51,7 @@ const function find_precise_token(context: Types.Context): (Types.TokenBucket?, 
 
 	const root = State.Root
 	const start_pos = root.Position
+	const ref_y = GroundY(start_pos)
 	const speed = math.max(1, State.Humanoid.WalkSpeed)
 	const now = os.clock()
 
@@ -59,7 +61,7 @@ const function find_precise_token(context: Types.Context): (Types.TokenBucket?, 
 	local best_dist: number?
 
 	const function consider(bucket: Types.TokenBucket, i: number, pos: Vector3)
-		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+		if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 			return
 		end
 

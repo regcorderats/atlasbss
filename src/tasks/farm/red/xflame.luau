@@ -13,6 +13,7 @@ const Remotes = require("@s/remotes")
 const GetBuffInfo = Remotes.GetBuffInfo
 const GetBuffTile = Remotes.GetBuffTile
 const FarmParticle = require("@s/movement").FarmParticle
+const GroundY = require("@s/movement/walk").GroundY
 
 const RANGE = 15
 const RANGE_SQ = RANGE * RANGE
@@ -93,13 +94,14 @@ Manager.Add("xflame", function(context)
 
 		const bucket_buff = bucket.BuffToken
 		const start_pos = State.Root.Position
+		const ref_y = GroundY(start_pos)
 
 		local id
 		local nearest, nearestd
 
 		for i, data in bucket_buff do
 			const pos = data.Pos
-			if data.Name ~= "Precision" or not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+			if data.Name ~= "Precision" or not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 				continue
 			end
 

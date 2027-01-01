@@ -3,6 +3,7 @@ const State = require("@s/state")
 const StateConfig = require("@s/core/config").State
 
 const FarmParticle = require("@s/movement").FarmParticle
+const GroundY = require("@s/movement/walk").GroundY
 const CheckRange = require("@s/tasks/farm/utils/check_range")
 const Hit = require("@s/tasks/farm/utils/hit")
 const GetBuffTile = require("@s/remotes").GetBuffTile
@@ -95,6 +96,7 @@ Manager.Add("prio_token", function(context)
 
 	const root = State.Root
 	const start_pos = root.Position
+	const ref_y = GroundY(start_pos)
 
 	const speed = State.Humanoid.WalkSpeed
 	const now = os.clock()
@@ -106,7 +108,7 @@ Manager.Add("prio_token", function(context)
 	const bucket_sticker = field.Sticker
 	if not loot_wl or loot_wl.Sticker then
 		for i, pos in bucket_sticker do
-			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+			if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 				continue
 			end
 
@@ -148,7 +150,7 @@ Manager.Add("prio_token", function(context)
 			continue
 		end
 
-		if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+		if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 			continue
 		end
 
@@ -188,7 +190,7 @@ Manager.Add("prio_token", function(context)
 					continue
 				end
 
-				if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+				if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 					continue
 				end
 
@@ -227,7 +229,7 @@ Manager.Add("prio_token", function(context)
 
 		for i, data in bucket_buff do
 			const pos = data.Pos
-			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+			if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 				continue
 			end
 

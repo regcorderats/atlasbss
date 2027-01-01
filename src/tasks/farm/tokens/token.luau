@@ -6,6 +6,7 @@ const StateConfig = require("@s/core/config").State
 const CheckOverlap = require("@s/tasks/farm/overlap")
 const CheckRange = require("@s/tasks/farm/utils/check_range")
 const FarmParticle = require("@s/movement").FarmParticle
+const GroundY = require("@s/movement/walk").GroundY
 const Hit = require("@s/tasks/farm/utils/hit")
 
 const Items = require("@s/listeners/state").Items
@@ -40,6 +41,7 @@ const function get_token(
 		table.insert(buckets, field.TreatToken)
 	end
 
+	const ref_y = GroundY(start_pos)
 	for _, bucket in buckets do
 		for i, entry in bucket do
 			const token = TokensIdMap[i]
@@ -49,7 +51,7 @@ const function get_token(
 
 			const pos = if typeof(entry) == "Vector3" then entry else entry.Pos
 
-			if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+			if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 				continue
 			end
 
@@ -105,7 +107,7 @@ const function get_token(
 			for i, entry in bucket do
 				const pos = if typeof(entry) == "Vector3" then entry else entry.Pos
 
-				if not context.IgnoreHeight and math.abs(pos.Y - start_pos.Y) > 6 then
+				if not context.IgnoreHeight and math.abs(pos.Y - ref_y) > 6 then
 					continue
 				end
 
