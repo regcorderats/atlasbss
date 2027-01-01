@@ -149,6 +149,16 @@ return UI.Tab("Farming", "rbxassetid://10723407389", {
 				ShowIf = { Id = "precise" },
 				Tooltip = "At 10x Precision: collects 3/3 as Token Link when 6+ tokens are on field, or misses 1-2 targets when Red Boost/Focus needs stacks.",
 			}),
+			UI.Switch("Use Glider For Precise Targets", "precise_glider", true, {
+				Indent = true,
+				ShowIf = { Id = "precise" },
+				Tooltip = "Uses Glider at low Haste to dash onto distant Precise targets and drop into their hitbox without skipping nearby tokens.",
+			}),
+			UI.Slider("Max Haste For Glider", "precise_glider_max_haste", 0, 10, 3, {
+				Indent = true,
+				ShowIf = { Id = "precise_glider" },
+				Tooltip = "Only glides for Precise targets when your Haste stack is at or below this value.",
+			}),
 		}, { Enabled_D = true }),
 
 		UI.Folder("Blue", {

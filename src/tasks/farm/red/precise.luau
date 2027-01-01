@@ -12,6 +12,7 @@ const Collected = Items.PreciseCollected
 
 const GetMesh = require("@s/movement/pathfinding/mesh_cache")
 const GetPath = require("@s/movement/pathfinding").GetPath
+const Glide = require("@s/movement/pathfinding/glide")
 const GetBuffInfo = require("@s/remotes").GetBuffInfo
 
 const Services = require("@s/services")
@@ -21,6 +22,73 @@ const WaitWhile = Services.WaitWhile
 const CoreStats = Services.LocalPlayer.CoreStats
 const Capacity = CoreStats.Capacity
 const Pollen = CoreStats.Pollen
+
+type TargetChoice = {
+	ID: number,
+	Pos: Vector3,
+}
+
+const function horiz_dist(a: Vector3, b: Vector3): number
+	const dx = a.X - b.X
+	const dz = a.Z - b.Z
+	return math.sqrt(dx * dx + dz * dz)
+end
+
+-- Optimal tour start & next lookahead for remaining untouched targets in the same bee group
+const function pick_tour_order(from_pos: Vector3, list: { TargetChoice }, avoid: any?): (TargetChoice?, Vector3?)
+	const n = #list
+	if n == 0 then
+		return nil, nil
+	elseif n == 1 then
+		return list[1], nil
+	elseif n == 2 then
+		const a, b = list[1], list[2]
+		const d_ab = horiz_dist(a.Pos, b.Pos)
+		const p_ab = if avoid and Hit(avoid, a.Pos, b.Pos) then 200 else 0
+		const c1 = horiz_dist(from_pos, a.Pos) + d_ab + p_ab
+		const c2 = horiz_dist(from_pos, b.Pos) + d_ab + p_ab
+		if c1 <= c2 then
+			return a, b.Pos
+		else
+			return b, a.Pos
+		end
+	end
+
+	const a, b, c = list[1], list[2], list[3]
+	const orders = {
+		{ a, b, c },
+		{ a, c, b },
+		{ b, a, c },
+		{ b, c, a },
+		{ c, a, b },
+		{ c, b, a },
+	}
+
+	local best_first: TargetChoice = a
+	local best_second: Vector3? = b.Pos
+	local best_cost = math.huge
+
+	for _, ord in orders do
+		const p1, p2, p3 = ord[1], ord[2], ord[3]
+		local cost = horiz_dist(from_pos, p1.Pos) + horiz_dist(p1.Pos, p2.Pos) + horiz_dist(p2.Pos, p3.Pos)
+		if avoid then
+			if Hit(avoid, p1.Pos, p2.Pos) then
+				cost += 200
+			end
+			if Hit(avoid, p2.Pos, p3.Pos) then
+				cost += 200
+			end
+		end
+
+		if cost < best_cost then
+			best_cost = cost
+			best_first = p1
+			best_second = p2.Pos
+		end
+	end
+
+	return best_first, best_second
+end
 
 Manager.Add("precise", function(context)
 	const data = context.Precise
@@ -89,15 +157,15 @@ Manager.Add("precise", function(context)
 		if not field then return false end
 		-- stylua: ignore end
 
+		-- Lock priority to precise_maintain so another Precise Bee spawning targets or a
+		-- Star Shower cannot cancel our 3/3 run right before touching the final target.
+		context.Priority = Manager.Priorities.precise_maintain
+
 		const root = State.Root
-		const speed = math.max(1, State.Humanoid.WalkSpeed)
 		const end_time = os.clock() + 4.5
 
-		while nearest and os.clock() < end_time do
-			-- Look ahead to the next untouched target in this bee's group so FarmParticle
-			-- glides smoothly out of this disk toward the next target without braking.
-			local lookahead: Vector3?
-			local lookahead_dist: number?
+		while nearest and id and os.clock() < end_time do
+			const remaining_others: { TargetChoice } = {}
 			local group_total = 0
 
 			for i, instance in Bucket do
@@ -115,26 +183,33 @@ Manager.Add("precise", function(context)
 					and not Collected[i]
 					and not (context.Avoid and Hit(context.Avoid, nearest, instance.Position))
 				then
-					const dx = instance.Position.X - nearest.X
-					const dz = instance.Position.Z - nearest.Z
-					const d = dx * dx + dz * dz
-					if not lookahead_dist or d < lookahead_dist then
-						lookahead = instance.Position
-						lookahead_dist = d
-					end
+					table.insert(remaining_others, { ID = i, Pos = instance.Position })
 				end
 			end
+
+			const next_choice = pick_tour_order(nearest, remaining_others, context.Avoid)
+			const lookahead = if next_choice then next_choice.Pos else nil
 
 			convert = StateConfig.convert_precise_stand
 				and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
 			const stay_in_disk = lookahead == nil and convert and group_total > 2
 
-			if not FarmParticle(nearest, 3, Bucket, id, nil, true, nil, nil, lookahead, stay_in_disk) then
-				return false
+			const cur_entry = Bucket[id]
+			if cur_entry and not cur_entry.Touched and not Collected[id] then
+				const glide_res = Glide.GlideToPrecise(nearest, Bucket, id, cur_entry.End, lookahead, stay_in_disk)
+				if glide_res == "cancelled" then
+					return false
+				elseif glide_res ~= "touched" then
+					if not FarmParticle(nearest, 3, Bucket, id, nil, true, nil, nil, lookahead, stay_in_disk) then
+						return false
+					end
+				end
 			end
 
-			local valid, amount = 0, 0
-			local id2: number?, nearest2: Vector3?, nearestd2: number?
+			local amount = 0
+			const next_candidates: { TargetChoice } = {}
+			const now = os.clock()
+			const live_speed = math.max(1, State.Humanoid.WalkSpeed)
 
 			for i, instance in Bucket do
 				const same_group = target_group == nil or (Group[i] or i) == target_group
@@ -150,24 +225,21 @@ Manager.Add("precise", function(context)
 					and not Collected[i]
 					and not (context.Avoid and Hit(context.Avoid, root.Position, instance.Position))
 				then
-					const dx = instance.Position.X - root.Position.X
-					const dz = instance.Position.Z - root.Position.Z
-					const distance = dx * dx + dz * dz
+					const dist = horiz_dist(root.Position, instance.Position)
+					const edge_dist = math.max(0, dist - 3.5)
+					const walk_t = edge_dist / live_speed
+					const glide_t = Glide.EstimatePreciseTime(dist)
+					const est_t = if glide_t then math.min(walk_t, glide_t) else walk_t
 
-					if instance.End - os.clock() - 0.35 < math.sqrt(distance) / speed then
+					if instance.End - now - 0.15 < est_t then
 						continue
 					end
 
-					valid += 1
-					if not nearestd2 or distance < nearestd2 then
-						nearest2 = instance.Position
-						nearestd2 = distance
-						id2 = i
-					end
+					table.insert(next_candidates, { ID = i, Pos = instance.Position })
 				end
 			end
 
-			if valid == 0 then
+			if #next_candidates == 0 then
 				convert = StateConfig.convert_precise_stand
 					and Pollen.Value / math.max(1, Capacity.Value) * 100 >= StateConfig.convert_precise_stand_at
 
@@ -182,12 +254,27 @@ Manager.Add("precise", function(context)
 
 				return true
 			else
-				nearest = nearest2
-				id = id2
+				const chosen_next = pick_tour_order(root.Position, next_candidates, context.Avoid)
+				if chosen_next then
+					nearest = chosen_next.Pos
+					id = chosen_next.ID
+				else
+					return true
+				end
 			end
 		end
-	elseif FarmParticle(nearest, 3, Bucket, id, nil, true) then
-		return false
+	else
+		const cur_entry = if id then Bucket[id] else nil
+		if cur_entry and id and not context.Avoid then
+			const glide_res = Glide.GlideToPrecise(nearest, Bucket, id, cur_entry.End, nil, false)
+			if glide_res == "cancelled" or glide_res == "touched" then
+				return false
+			end
+		end
+
+		if FarmParticle(nearest, 3, Bucket, id, nil, true) then
+			return false
+		end
 	end
 
 	return true

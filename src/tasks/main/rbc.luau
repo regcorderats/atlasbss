@@ -203,7 +203,16 @@ Manager.Add("rbc", function(context)
 		return true
 	end
 
-	if is_prompt_open() or Dialog.Visible then
+	if is_prompt_open() then
+		if RBC.ClaimEndScreenIfOpen() then
+			task.wait(0.2)
+		else
+			task.wait(0.15)
+		end
+		return false
+	end
+
+	if Dialog.Visible then
 		task.wait(0.15)
 		return false
 	end

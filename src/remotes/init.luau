@@ -245,6 +245,8 @@ return {
 	BeeStats = require(ReplicatedStorage.BeeStats) :: any,
 	DigitalBeeConstants = require(ReplicatedStorage.DigitalBeeConstants) :: any,
 	RewardsPopUp = require(ReplicatedStorage.Gui.RewardsPopUp) :: any,
+	RoboBearGui = require(ReplicatedStorage.Gui.RoboBearGui) :: any,
+	MusicPlayer = require(ReplicatedStorage.MusicPlayer) :: any,
 	Amulets = require(ReplicatedStorage.Amulets) :: any,
 
 	GetNextEventPhase = GetNextEventPhase,

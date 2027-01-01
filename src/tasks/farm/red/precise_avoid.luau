@@ -14,6 +14,7 @@ const FieldBuckets = Items.Field
 const CheckRange = require("@s/tasks/farm/utils/check_range")
 const Hit = require("@s/tasks/farm/utils/hit")
 const FieldColors = require("@s/movement/field").FieldColors
+const Glide = require("@s/movement/pathfinding/glide")
 
 const Services = require("@s/services")
 const CoreStats = Services.LocalPlayer.CoreStats
@@ -70,6 +71,63 @@ const function count_field_tokens(field_name: string): number
 		count += 1
 	end
 	return count
+end
+
+const function horiz_dist(a: Vector3, b: Vector3): number
+	const dx = a.X - b.X
+	const dz = a.Z - b.Z
+	return math.sqrt(dx * dx + dz * dz)
+end
+
+-- Pick the starting target of the shortest tour through all untouched targets (up to 3 -> max 6 orders)
+-- so we run endpoint-to-endpoint (A -> B -> C) instead of starting in the middle and zigzagging.
+const function pick_optimal_tour_first(start_pos: Vector3, list: { CandidateTarget }, avoid: any?): CandidateTarget?
+	const n = #list
+	if n == 0 then
+		return nil
+	elseif n == 1 then
+		return list[1]
+	elseif n == 2 then
+		const a, b = list[1], list[2]
+		const d_ab = horiz_dist(a.Pos, b.Pos)
+		const p_ab = if avoid and Hit(avoid, a.Pos, b.Pos) then 200 else 0
+		const c1 = horiz_dist(start_pos, a.Pos) + d_ab + p_ab
+		const c2 = horiz_dist(start_pos, b.Pos) + d_ab + p_ab
+		return if c1 <= c2 then a else b
+	end
+
+	const a, b, c = list[1], list[2], list[3]
+	const orders = {
+		{ a, b, c },
+		{ a, c, b },
+		{ b, a, c },
+		{ b, c, a },
+		{ c, a, b },
+		{ c, b, a },
+	}
+
+	local best: CandidateTarget = a
+	local best_cost = math.huge
+
+	for _, ord in orders do
+		const p1, p2, p3 = ord[1], ord[2], ord[3]
+		local cost = horiz_dist(start_pos, p1.Pos) + horiz_dist(p1.Pos, p2.Pos) + horiz_dist(p2.Pos, p3.Pos)
+		if avoid then
+			if Hit(avoid, p1.Pos, p2.Pos) then
+				cost += 200
+			end
+			if Hit(avoid, p2.Pos, p3.Pos) then
+				cost += 200
+			end
+		end
+
+		if cost < best_cost then
+			best_cost = cost
+			best = p1
+		end
+	end
+
+	return best
 end
 
 Manager.Add("precise_avoid", function(context)
@@ -163,8 +221,13 @@ Manager.Add("precise_avoid", function(context)
 		const dx = pos.X - start_pos.X
 		const dz = pos.Z - start_pos.Z
 		const dist_sq = dx * dx + dz * dz
+		const dist = math.sqrt(dist_sq)
+		const edge_dist = math.max(0, dist - 3.5)
+		const walk_t = edge_dist / speed
+		const glide_t = Glide.EstimatePreciseTime(dist)
+		const est_t = if glide_t then math.min(walk_t, glide_t) else walk_t
 
-		if instance.End - now - 0.35 < math.sqrt(dist_sq) / speed then
+		if instance.End - now - 0.15 < est_t then
 			continue
 		end
 
@@ -273,16 +336,11 @@ Manager.Add("precise_avoid", function(context)
 				end
 			end
 		else
-			-- Mode == "All3": stay locked on this single bee's FEID until all 3/3 are touched!
-			local nearest_c: CandidateTarget?
-			for _, c in g.Untouched do
-				if not nearest_c or c.DistSq < nearest_c.DistSq then
-					nearest_c = c
-				end
-			end
+			-- Mode == "All3": follow the shortest tour through this single bee's FEID targets (3/3)
+			const first_c = pick_optimal_tour_first(start_pos, g.Untouched, context.Avoid)
 
-			if nearest_c then
-				target = nearest_c
+			if first_c then
+				target = first_c
 				action = "All3"
 				-- Strongly prioritize finishing a group we already started touching (1/3 or 2/3 -> 3/3)
 				rank = if g.TouchedCount > 0 then 5 else (if need_precision then 4 else 2)

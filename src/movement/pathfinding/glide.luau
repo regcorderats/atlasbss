@@ -3,8 +3,14 @@ const State = require("@s/state")
 const StateConfig = require("@s/core/config").State
 const Remotes = require("@s/remotes")
 
-const PreRender = require("@s/services").RunService.PreRender
+const Services = require("@s/services")
+const Heartbeat = Services.RunService.Heartbeat
+const PreRender = Services.RunService.PreRender
 const ShiftLock = require("@s/movement/face").ShiftLock
+const FindField = require("@s/movement/field").Find
+const Items = require("@s/listeners/state").Items
+const FieldBuckets = Items.Field
+const GetBuffInfo = Remotes.GetBuffInfo
 
 const Walk = require("@s/movement/walk")
 const DistanceSq = Walk.HorizontalDistanceSquared
@@ -51,6 +57,21 @@ const COAST_DECELERATION = 145
 
 --smaller drops count as slopes or steps
 const LEDGE_HEIGHT = 3
+
+-- Precise target low-Haste glider dash tuning (BSS disk radius = 4.25 studs, +20 studs height)
+const PRECISE_MIN_DIST = 26
+const PRECISE_MAX_DIST = 78
+const PRECISE_MAX_WALKSPEED = 52
+const PRECISE_DISK_RADIUS = 4.25
+const PRECISE_CLOSE_LEAD = 1.0
+const PRECISE_HEIGHT_MARGIN = 1.2
+
+const VALUABLE_GROUND_BUFFS: { read [string]: boolean? } = {
+	Haste = true,
+	Precision = true,
+	["Baby Love"] = true,
+	Melody = true,
+}
 
 const params = RaycastParams.new()
 params.RespectCanCollide = true
@@ -581,8 +602,410 @@ const function GlideOnly(target: Vector3): boolean
 	return do_glide(humanoid, root, landing, player, flight, 0) and math.abs(root.Position.Y - landing.Y) < LEDGE_HEIGHT
 end
 
+const function calculate_precise_flight_exact(player: PlayerStats, distance: number, rise: number): Flight?
+	const walk_speed, jump_speed, gravity = player.WalkSpeed, player.JumpSpeed, player.Gravity
+	const peak_time = jump_speed / gravity
+	const slope = GLIDE_FALL_SPEED / GLIDE_SPEED
+	const slowing = math.max(GLIDE_SPEED - walk_speed, 0) / COAST_DECELERATION
+
+	local open = MIN_OPEN_TIME
+	while true do
+		const remaining = distance - walk_speed * open
+		if remaining <= 0 then
+			return nil
+		end
+
+		const height = jump_speed * open - gravity / 2 * open * open - rise
+		const height_left = height - remaining * slope - PRECISE_HEIGHT_MARGIN
+
+		if height_left >= 0 then
+			local fall = math.sqrt(height_left / (gravity / 2 + slope * COAST_DECELERATION / 2))
+
+			if fall > slowing then
+				const lost = GLIDE_FALL_SPEED - slope * walk_speed
+				const slowed = coast_distance(player, slowing) - walk_speed * slowing
+
+				const left = height_left + slope * slowed
+				fall = (math.sqrt(lost * lost + 2 * gravity * left) - lost) / gravity
+			end
+
+			const coast = coast_distance(player, fall)
+			if coast < remaining then
+				const glide = remaining - coast
+				return {
+					Time = open + HOVER_TIME + glide / GLIDE_SPEED + fall,
+					OpenTime = open,
+					CoastDistance = coast,
+					CloseHeight = height - glide * slope,
+				}
+			end
+
+			return nil
+		end
+
+		if open >= peak_time then
+			return nil
+		end
+
+		open = math.min(open + 0.04, peak_time)
+	end
+end
+
+const function calculate_precise_flight(player: PlayerStats, distance: number, rise: number): (Flight?, number)
+	const exact = calculate_precise_flight_exact(player, distance, rise)
+	if exact then
+		return exact, distance
+	end
+
+	-- Target is slightly past single-glide range (e.g. lower JumpPower across a wide field):
+	-- glide as far as a single jump allows and walk the final few studs on the field.
+	const peak_time = player.JumpSpeed / player.Gravity
+	const peak_height = player.JumpSpeed * peak_time - player.Gravity / 2 * peak_time * peak_time - rise
+	const slope = GLIDE_FALL_SPEED / GLIDE_SPEED
+	const max_reach =
+		math.floor(player.WalkSpeed * peak_time + math.max(0, (peak_height - PRECISE_HEIGHT_MARGIN) / slope) - 1)
+	if max_reach >= 24 and max_reach < distance then
+		const partial = calculate_precise_flight_exact(player, max_reach, rise)
+		if partial then
+			return partial, max_reach
+		end
+	end
+
+	return nil, 0
+end
+
+const function is_precise_arc_clear(from: Vector3, glide_goal: Vector3, flight: Flight, player: PlayerStats): boolean
+	const delta = Vector3.new(glide_goal.X - from.X, 0, glide_goal.Z - from.Z)
+	if delta.Magnitude < 1 then
+		return false
+	end
+	const direction = delta.Unit
+
+	const function jump_position(t: number): Vector3
+		const h = player.JumpSpeed * t - player.Gravity / 2 * t * t
+		return from + direction * player.WalkSpeed * t + Vector3.new(0, h, 0)
+	end
+
+	const points = {
+		jump_position(flight.OpenTime / 2),
+		jump_position(flight.OpenTime),
+		glide_goal - direction * flight.CoastDistance + Vector3.new(0, flight.CloseHeight, 0),
+		glide_goal + Vector3.yAxis,
+	}
+
+	const rotation = CFrame.lookAlong(Vector3.zero, direction)
+	const box_size = Vector3.new(3, 4, 3)
+	local last = from
+
+	for _, point in points do
+		if workspace:Blockcast(rotation + last, box_size, point - last, params) then
+			return false
+		end
+		last = point
+	end
+
+	return true
+end
+
+const function has_valuable_ground_token(start_pos: Vector3, target_pos: Vector3, field: string): boolean
+	const fb = FieldBuckets[field]
+	if not fb then
+		return false
+	end
+
+	const sx, sz = start_pos.X, start_pos.Z
+	const vx, vz = target_pos.X - sx, target_pos.Z - sz
+	const seg_len_sq = vx * vx + vz * vz
+	if seg_len_sq < 64 then
+		return false
+	end
+	const seg_len = math.sqrt(seg_len_sq)
+	const ux, uz = vx / seg_len, vz / seg_len
+
+	const function on_corridor(pos: Vector3): boolean
+		const dx, dz = pos.X - sx, pos.Z - sz
+		const along = dx * ux + dz * uz
+		if along < 4 or along > seg_len - 4 then
+			return false
+		end
+		const perp = math.abs(dx * uz - dz * ux)
+		return perp <= 5.5
+	end
+
+	for _, pos in fb.TokenLink do
+		if on_corridor(pos) then
+			return true
+		end
+	end
+
+	for _, data in fb.BuffToken do
+		if VALUABLE_GROUND_BUFFS[data.Name] and on_corridor(data.Pos) then
+			return true
+		end
+	end
+
+	return false
+end
+
+const function is_low_haste_glider_ready(player: PlayerStats): boolean
+	if not StateConfig.precise_glider or os.clock() < disabled_until then
+		return false
+	end
+
+	if player.WalkSpeed >= PRECISE_MAX_WALKSPEED then
+		return false
+	end
+
+	const _, haste_combo = GetBuffInfo("Haste")
+	return (haste_combo or 0) <= StateConfig.precise_glider_max_haste
+end
+
+const function EstimatePreciseTime(distance: number): number?
+	if distance < PRECISE_MIN_DIST or distance > PRECISE_MAX_DIST then
+		return nil
+	end
+
+	const player = get_player_stats()
+	if not player or not is_low_haste_glider_ready(player) then
+		return nil
+	end
+
+	const flight, covered = calculate_precise_flight(player, distance, 0)
+	if not flight then
+		return nil
+	end
+
+	const rem_walk = math.max(0, distance - covered - 3.5) / math.max(1, player.WalkSpeed)
+	return flight.Time + rem_walk
+end
+
+const function ensure_glider_closed(humanoid: Humanoid, root: BasePart)
+	humanoid.Jump = false
+	const deadline = os.clock() + 0.3
+	while root:FindFirstChild("SteeringVelocity") and os.clock() < deadline do
+		if toggle_glider(humanoid, root, false) then
+			break
+		end
+		PreRender:Wait()
+	end
+	humanoid.Jump = false
+end
+
+const function GlideToPrecise(
+	target: Vector3,
+	bucket: { [any]: any },
+	id: number,
+	target_end: number,
+	next_pos: Vector3?,
+	stay_in_disk: boolean?
+): "touched" | "landed" | "skipped" | "cancelled"
+	const humanoid, root = State.Humanoid, State.Root
+	const player = get_player_stats()
+	if not player or not is_low_haste_glider_ready(player) then
+		return "skipped"
+	end
+
+	if Walk.InAir(State.Character, humanoid) or humanoid:GetState() ~= Enum.HumanoidStateType.Running then
+		return "skipped"
+	end
+
+	const field = State.FieldName
+	if not field then
+		return "skipped"
+	end
+
+	const start_pos = root.Position
+	const dist = horizontal_distance(start_pos, target)
+	if dist < PRECISE_MIN_DIST or dist > PRECISE_MAX_DIST then
+		return "skipped"
+	end
+
+	update_raycast_params()
+	const landing = find_ground(target, LEDGE_HEIGHT, player.RootHeight)
+		or Vector3.new(target.X, target.Y + player.RootHeight, target.Z)
+	const rise = landing.Y - start_pos.Y
+	if math.abs(rise) > 8 then
+		return "skipped"
+	end
+
+	const flight, covered = calculate_precise_flight(player, dist, rise)
+	if not flight then
+		return "skipped"
+	end
+
+	const walk_speed = math.max(1, player.WalkSpeed)
+	const walk_time = math.max(0, dist - 3.5) / walk_speed
+	const glide_total = flight.Time + math.max(0, dist - covered - 3.5) / walk_speed
+	const time_left = target_end - os.clock()
+
+	const saves_time = glide_total + 0.18 < walk_time
+	const saves_expiring = time_left < walk_time + 0.15 and glide_total + 0.10 <= time_left
+	if not saves_time and not saves_expiring then
+		return "skipped"
+	end
+
+	-- Don't fly over a Haste / Token Link / Precision / Melody token right along the walking line
+	-- unless walking would risk missing this Precise target.
+	if not saves_expiring and time_left > walk_time + 0.55 and has_valuable_ground_token(start_pos, target, field) then
+		return "skipped"
+	end
+
+	const dir_vec = Vector3.new(landing.X - start_pos.X, 0, landing.Z - start_pos.Z)
+	if dir_vec.Magnitude < 1 then
+		return "skipped"
+	end
+	const direction = dir_vec.Unit
+
+	const glide_goal = if covered < dist - 1
+		then Vector3.new(start_pos.X + direction.X * covered, landing.Y, start_pos.Z + direction.Z * covered)
+		else landing
+	if covered < dist - 1 and FindField(glide_goal) ~= field then
+		return "skipped"
+	end
+
+	if not is_precise_arc_clear(start_pos, glide_goal, flight, player) then
+		return "skipped"
+	end
+
+	-- Temporarily yield Face controller (BodyGyro / ShiftLock) so LookVector steers straight at the target.
+	const prev_status = State.Status
+	State.Status = nil
+	ShiftLock(false)
+
+	for _ = 1, 2 do
+		if not State.Gyro then
+			break
+		end
+		Heartbeat:Wait()
+	end
+
+	-- Brief alignment step so the jump launches already facing the disk
+	const align_end = os.clock() + 0.09
+	while os.clock() < align_end do
+		if Stopped(humanoid) or State.Context.Cancelled2 then
+			State.Status = prev_status
+			return "cancelled"
+		end
+
+		const cur = bucket[id]
+		if not cur or cur.Touched then
+			if cur and cur.Touched then
+				Items.PreciseCollected[id] = true
+			end
+			State.Status = prev_status
+			return "touched"
+		end
+
+		const to_goal = Vector3.new(glide_goal.X - root.Position.X, 0, glide_goal.Z - root.Position.Z)
+		if to_goal.Magnitude < 4 then
+			State.Status = prev_status
+			return "landed"
+		end
+		const unit = to_goal.Unit
+		humanoid:Move(unit, false)
+		if root.CFrame.LookVector:Dot(unit) >= 0.88 then
+			break
+		end
+		PreRender:Wait()
+	end
+
+	const started = os.clock()
+	const end_time = started + flight.Time + 1.4
+	const open_time = flight.OpenTime
+	local opening, opened, closing, closed = false, false, false, false
+	local result: "touched" | "landed" | "cancelled" = "landed"
+
+	Walk.Jump()
+
+	while os.clock() < end_time do
+		if Stopped(humanoid) or State.Context.Cancelled2 then
+			result = "cancelled"
+			break
+		end
+
+		const cur = bucket[id]
+		if not cur or cur.Touched then
+			if cur and cur.Touched then
+				Items.PreciseCollected[id] = true
+			end
+			result = "touched"
+			break
+		end
+
+		const pos = root.Position
+		const offset = Vector3.new(glide_goal.X - pos.X, 0, glide_goal.Z - pos.Z)
+		const horiz = offset.Magnitude
+		const remaining = offset:Dot(direction)
+		const elapsed = os.clock() - started
+
+		if elapsed > MIN_OPEN_TIME and humanoid.FloorMaterial ~= Enum.Material.Air then
+			break
+		end
+
+		if not opened then
+			if horiz > 1 then
+				const unit = offset.Unit
+				humanoid:Move(unit, false)
+				const facing = root.CFrame.LookVector:Dot(unit) > 0.92
+				opening = opening or (elapsed >= open_time and facing)
+			end
+
+			if opening then
+				opened = toggle_glider(humanoid, root, true)
+			end
+		elseif not closed then
+			if horiz > 2.2 then
+				humanoid:Move(offset.Unit, false)
+			else
+				humanoid:Move(Vector3.zero, false)
+			end
+
+			const fall = fall_time(player, math.max(0, pos.Y - glide_goal.Y))
+			const coast = coast_distance(player, fall)
+			const target_horiz = horizontal_distance(pos, target)
+			closing = closing
+				or remaining <= coast + PRECISE_CLOSE_LEAD
+				or target_horiz <= PRECISE_DISK_RADIUS
+				or remaining <= 0
+
+			if closing then
+				closed = toggle_glider(humanoid, root, false)
+			end
+		else
+			-- Glider closed: drop straight into the 4.25-stud Precise disk without overshooting
+			const target_offset = Vector3.new(target.X - pos.X, 0, target.Z - pos.Z)
+			const target_horiz = target_offset.Magnitude
+			if target_horiz > 2.2 then
+				humanoid:Move(target_offset.Unit, false)
+			elseif not stay_in_disk and next_pos and cur.Touched then
+				const nd = Vector3.new(next_pos.X - pos.X, 0, next_pos.Z - pos.Z)
+				if nd.Magnitude > 1 then
+					humanoid:Move(nd.Unit, false)
+				else
+					humanoid:Move(Vector3.zero, false)
+				end
+			else
+				humanoid:Move(Vector3.zero, false)
+			end
+		end
+
+		PreRender:Wait()
+	end
+
+	ensure_glider_closed(humanoid, root)
+	State.Status = prev_status
+
+	if result == "landed" and not opened and os.clock() - started > open_time + 0.5 then
+		disabled_until = os.clock() + 30
+	end
+
+	return result
+end
+
 return {
 	GetRoute = GetRoute,
 	Glide = Glide,
 	GlideOnly = GlideOnly,
+	EstimatePreciseTime = EstimatePreciseTime,
+	GlideToPrecise = GlideToPrecise,
 }

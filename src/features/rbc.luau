@@ -16,7 +16,9 @@ const Toys = require("@s/features/toys")
 
 const Remotes = require("@s/remotes")
 const Events = Remotes.Events
-const WaitWhile = require("@s/services").WaitWhile
+const Services = require("@s/services")
+const Player = Services.LocalPlayer
+const WaitWhile = Services.WaitWhile
 
 const STARTER_FIELDS: { [string]: boolean } = {
 	["Sunflower Field"] = true,
@@ -214,6 +216,7 @@ const DRIVE_BUNDLES: { [string]: { Bundle: string, EggKey: string } } = {
 }
 
 local last_pass_buy = 0
+local last_claim_attempt = 0
 local prompt_seq = 0
 local round_drives_used: { [string]: number } = {}
 local last_material_round = 0
@@ -635,7 +638,21 @@ const function handle_cog_amulet()
 		return
 	end
 
-	task.wait(0.8)
+	const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
+	const popup_ui = if gui then gui:FindFirstChild("RewardsPopUp") else nil
+	if popup_ui and popup_ui:IsA("GuiObject") then
+		WaitWhile(function()
+			return State.Active and not popup_ui.Visible
+		end, 3.5)
+		if not popup_ui.Visible then
+			return
+		end
+		-- Wait past RewardsPopUp's 0.5s click guard (tick() - u7 < 0.5)
+		task.wait(0.6)
+	else
+		task.wait(0.8)
+	end
+
 	const popup = Remotes.RewardsPopUp
 	if not popup then
 		return
@@ -671,6 +688,52 @@ const function handle_cog_amulet()
 			pcall(popup.Close)
 		end
 	end
+end
+
+const function ClaimEndScreenIfOpen(): boolean
+	const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
+	const prompt = if gui then gui:FindFirstChild("RoboBearPrompt") else nil
+	if not prompt or not prompt:IsA("GuiObject") or not prompt.Visible then
+		return false
+	end
+
+	const end_screen = prompt:FindFirstChild("EndScreen", true)
+	if not end_screen or not end_screen:IsA("GuiObject") or not end_screen.Visible then
+		return false
+	end
+
+	const now = os.clock()
+	if now - last_claim_attempt < 1.5 then
+		return true
+	end
+	last_claim_attempt = now
+
+	-- Fire BSS's own "CLAIM REWARDS!" button handler (StartRoundButton.MouseButton1Click)
+	-- so RoboBearGui both sends RoboBearClaimRewards AND calls ClosePromptBox() to unfreeze
+	-- movement, remove RBC blur, and restore normal music.
+	const claim_btn = prompt:FindFirstChild("StartRoundButton", true)
+	if claim_btn and claim_btn:IsA("GuiButton") then
+		for _, conn in getconnections(claim_btn.MouseButton1Click) do
+			const fn = conn.Function
+			if fn then
+				pcall(Remotes.SecureCall, fn, Services.ReplicatedStorage.Gui.RoboBearGui)
+			end
+		end
+	end
+
+	WaitWhile(function()
+		return State.Active and prompt.Visible
+	end, 0.6)
+
+	-- Fallback in case the button click was debounced or failed to close the prompt box
+	if prompt.Visible then
+		Remotes.Event.RoboBearClaimRewards()
+		pcall(Remotes.RoboBearGui.ClosePromptBox)
+		pcall(Remotes.MusicPlayer.SetClientOverrideSong, nil)
+	end
+
+	task.spawn(handle_cog_amulet)
+	return true
 end
 
 const function SetPromptListeners(enabled: boolean)
@@ -791,8 +854,12 @@ const function SetPromptListeners(enabled: boolean)
 			end
 			task.spawn(function()
 				task.wait(0.8)
-				Remotes.Event.RoboBearClaimRewards()
-				handle_cog_amulet()
+				if not ClaimEndScreenIfOpen() then
+					Remotes.Event.RoboBearClaimRewards()
+					pcall(Remotes.RoboBearGui.ClosePromptBox)
+					pcall(Remotes.MusicPlayer.SetClientOverrideSong, nil)
+					handle_cog_amulet()
+				end
 			end)
 		end)
 	)
@@ -1075,6 +1142,7 @@ return {
 	GetRound = GetRound,
 	GetBestField = GetBestField,
 	SetPromptListeners = SetPromptListeners,
+	ClaimEndScreenIfOpen = ClaimEndScreenIfOpen,
 	BuyDrives = BuyDrives,
 	BuyRoboPass = BuyRoboPass,
 	EquipGear = EquipGear,
