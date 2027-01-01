@@ -21,11 +21,35 @@ const WaitWhile = Services.WaitWhile
 
 local between_failures = 0
 local next_between_retry = 0
+local stale_infobox_since: number? = nil
+local last_desync_sync = 0
 
 const function is_prompt_open(): boolean
 	const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
 	const prompt = if gui then gui:FindFirstChild("RoboBearPrompt") else nil
 	return prompt ~= nil and prompt:IsA("GuiObject") and prompt.Visible
+end
+
+const function is_infobox_stale(): boolean
+	const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
+	const ch_info = if gui then gui:FindFirstChild("ChallengeInfo") else nil
+	const rb_info = if ch_info then ch_info:FindFirstChild("RBChallengeInfo") else nil
+	if not rb_info or not rb_info:IsA("GuiObject") then
+		return false
+	end
+
+	if not rb_info.Visible then
+		return true
+	end
+
+	const main_frame = rb_info:FindFirstChild("MainFrame")
+	const time_lbl = if main_frame then main_frame:FindFirstChild("TimeLabel") else nil
+	if time_lbl and time_lbl:IsA("TextLabel") then
+		const txt = time_lbl.Text
+		return txt == "TIME:" or txt == "TIME:0s" or txt == "TIME:0:00"
+	end
+
+	return false
 end
 
 const function run_main_task(name: string, context: Types.Context, ...: any)
@@ -235,6 +259,7 @@ Manager.Add("rbc", function(context)
 	end
 
 	if not RBC.IsRoundRunning(data) then
+		stale_infobox_since = nil
 		if is_pending then
 			task.wait(0.15)
 			return false
@@ -245,6 +270,22 @@ Manager.Add("rbc", function(context)
 	State.RoboBearPendingUntil = nil
 	between_failures = 0
 	next_between_retry = 0
+
+	if is_infobox_stale() then
+		const now = os.clock()
+		const since = stale_infobox_since or now
+		stale_infobox_since = since
+		if now - since >= 5 and now - last_desync_sync >= 10 then
+			last_desync_sync = now
+			RBC.SyncStateFromServer()
+			if not RBC.IsRoundRunning() then
+				stale_infobox_since = nil
+				return false
+			end
+		end
+	else
+		stale_infobox_since = nil
+	end
 
 	const round = challenge.Round or 1
 
@@ -260,10 +301,7 @@ Manager.Add("rbc", function(context)
 	if StateConfig.rbc_quit_at_round and round >= StateConfig.rbc_disable_at_round_min then
 		const console = assert(State.Console)
 		console.Status(true, `RBC: Quitting at round {round}`)
-		Remotes.Event.RoboBearRoundEnd(true)
-		WaitWhile(function()
-			return not context.Cancelled and RBC.IsRoundRunning()
-		end, 4)
+		RBC.EndRound(context, true)
 		return false
 	end
 
@@ -289,10 +327,7 @@ Manager.Add("rbc", function(context)
 	if #incomplete == 0 then
 		const console = assert(State.Console)
 		console.Status(true, `RBC: Finishing round {round}`)
-		Remotes.Event.RoboBearRoundEnd(false)
-		WaitWhile(function()
-			return not context.Cancelled and RBC.IsRoundRunning()
-		end, 4)
+		RBC.EndRound(context, false)
 		return false
 	end
 

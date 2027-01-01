@@ -42,6 +42,21 @@ const function Cache(): Types.ClientStatCache
 	return debug.getupvalue(ClientStatCache.Get, 1)
 end
 
+const function RefreshStat(stat: string): (boolean, any)
+	const ok, val = pcall(function()
+		return SecureCall(ClientCall, ReplicatedStorage.ClientStatCache, "RetrievePlayerStat", stat)
+	end)
+	if not ok or val == nil then
+		return false, nil
+	end
+
+	const cache = Cache() :: any
+	if type(cache) == "table" then
+		cache[stat] = val
+	end
+	return true, val
+end
+
 const StatTools: Types.StatTools = setmetatable({}, {
 	__index = function(_, name: string)
 		return function(data: Types.ClientStatCache?, ...: unknown): ...unknown
@@ -175,6 +190,7 @@ return {
 
 	Button = Button,
 	Cache = Cache,
+	RefreshStat = RefreshStat,
 	StatTools = StatTools,
 	Event = Event,
 

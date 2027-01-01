@@ -42,7 +42,16 @@ const function exit_tunnel()
 		return
 	end
 
-	Walk.MoveTowardFor(humanoid, root, TUNNEL_EXIT, 2)
+	const exit_end = os.clock() + 5
+	while humanoid.Health > 0 and not Context.Cancelled and in_tunnel(root.Position) and os.clock() < exit_end do
+		const pos = root.Position
+		const dx, dz = TUNNEL_EXIT.X - pos.X, TUNNEL_EXIT.Z - pos.Z
+		if dx * dx + dz * dz < 9 then
+			break
+		end
+		humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+		PreRender:Wait()
+	end
 	humanoid:Move(Vector3.zero, false)
 
 	if humanoid.Health > 0 and not Context.Cancelled and in_tunnel(root.Position) then

@@ -250,6 +250,7 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 					or next_label == "Glide"
 					or next_label == "MultiJump"
 					or next_label == "CoconutJump"
+					or next_label == "TunnelBearDrop"
 				if
 					not WalkRoute(humanoid, root, target, next_point and next_point.Position, start_y, next_needs_brake)
 				then
@@ -272,10 +273,15 @@ const function Pathfind(waypoint: Vector3, name: string?, waypoints: Path?): boo
 		end
 
 		if success then
-			if DistanceSq(root.Position, waypoint) <= 81 then
-				Failsafe.Reset()
+			const height_ok = math.abs(root.Position.Y - waypoint.Y) <= 14
+			if height_ok then
+				if DistanceSq(root.Position, waypoint) <= 81 then
+					Failsafe.Reset()
+				end
+				return true
 			end
-			return true
+
+			failed_point = path[#path]
 		end
 
 		if Stopped(humanoid) then

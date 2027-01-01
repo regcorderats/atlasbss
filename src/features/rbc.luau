@@ -9,6 +9,7 @@ const Field = require("@s/movement/field")
 const FieldNames = Field.FieldNames
 const FieldAvailable = require("@s/features/field_available")
 const Movement = require("@s/movement")
+const Walk = require("@s/movement/walk")
 const Shops = require("@s/movement/shops")
 
 const Equipment = require("@s/features/equipment")
@@ -28,16 +29,30 @@ const STARTER_FIELDS: { [string]: boolean } = {
 }
 
 const COG_UPGRADES: { [string]: number } = {
-	DDoS = 100,
-	["Stack Overflow"] = 98,
-	Crypto = 95,
-	RAM = 92,
-	Credit = 90,
-	NFT = 85,
+	["Stack Overflow"] = 100,
+	Monetize = 96,
+	NFT = 92,
+	Crypto = 90,
+	Credit = 88,
 	Botnet = 80,
-	Subscribe = 78,
-	beeBay = 78,
-	Fission = 75,
+	RAM = 76,
+	Subscribe = 74,
+	beeBay = 72,
+	Fission = 70,
+}
+
+-- Exact marginal +Cogs/round per stack from ReplicatedStorage.RBCUpgrades.
+-- Monetize scales dynamically with active Hive Combos (+1 Cog/round per active combo).
+const COG_PER_ROUND_GAIN: { [string]: number } = {
+	["Stack Overflow"] = 10,
+	NFT = 4,
+	Crypto = 3,
+	Credit = 2,
+	Botnet = 1,
+	RAM = 1,
+	Subscribe = 1,
+	beeBay = 1,
+	Fission = 1,
 }
 
 const NEGATIVE_COG_UPGRADES: { [string]: boolean } = {
@@ -217,9 +232,16 @@ const DRIVE_BUNDLES: { [string]: { Bundle: string, EggKey: string } } = {
 
 local last_pass_buy = 0
 local last_claim_attempt = 0
+local drive_buy_cooldown_until = 0
+local drive_buy_failures = 0
 local prompt_seq = 0
 local round_drives_used: { [string]: number } = {}
 local last_material_round = 0
+
+Config.Subscribe("rbc_buy_drives", function()
+	drive_buy_cooldown_until = 0
+	drive_buy_failures = 0
+end)
 
 const function GetActiveChallenge(data: Types.ClientStatCache?): any?
 	const d = data or Remotes.Cache()
@@ -532,13 +554,139 @@ const function has_drive_buy_goal(data: Types.ClientStatCache): boolean
 	return false
 end
 
-const function score_upgrade(name: string, round: number, saving_for_drives: boolean): number
+const function estimate_monetize_total_cogs(
+	data: Types.ClientStatCache,
+	challenge: any,
+	round: number,
+	target_round: number
+): number
+	const payout_rounds = target_round - round + 1
+	if payout_rounds <= 0 then
+		return 0
+	end
+
+	const hc_mod = Remotes.HiveCombos
+	if hc_mod and hc_mod.Enabled == false then
+		return 0
+	end
+
+	const hc_data = (data :: any).HiveCombos
+	const saved_active = if type(hc_data) == "table" and type(hc_data.Active) == "table" then hc_data.Active else nil
+	if not saved_active or #saved_active == 0 then
+		return 0
+	end
+
+	const ok_from, combos = pcall(hc_mod.FromSaved, saved_active)
+	if not ok_from or type(combos) ~= "table" or #combos == 0 then
+		return 0
+	end
+
+	const active_bees_map = if challenge and type(challenge.ActiveBees) == "table" then challenge.ActiveBees else {}
+	local active_bee_count = 0
+	for _, rows in active_bees_map do
+		if type(rows) == "table" then
+			for _ in rows do
+				active_bee_count += 1
+			end
+		end
+	end
+
+	local total_bees = 0
+	const comb = data.Honeycomb
+	if type(comb) == "table" then
+		for _, col in comb do
+			if type(col) == "table" then
+				for _, cell in col do
+					if type(cell) == "table" and type(cell.Type) == "string" then
+						total_bees += 1
+					end
+				end
+			end
+		end
+	end
+	const remaining_pool = math.max(1, math.max(total_bees, State.Bees) - active_bee_count)
+
+	const missing_counts: { number } = {}
+	for _, entry in combos do
+		const slots = if type(entry) == "table" then entry.Slots else nil
+		if type(slots) == "table" and #slots > 0 then
+			local missing = 0
+			for _, coord in slots do
+				const col_key = "x" .. tostring(coord[1])
+				const row_key = "y" .. tostring(coord[2])
+				const col_tbl = active_bees_map[col_key]
+				if not (type(col_tbl) == "table" and col_tbl[row_key]) then
+					missing += 1
+				end
+			end
+			table.insert(missing_counts, missing)
+		end
+	end
+
+	if #missing_counts == 0 then
+		return 0
+	end
+
+	local expected_total = 0
+	for r = round, target_round do
+		const p = math.clamp((2 * (r - round)) / remaining_pool, 0, 1)
+		for _, missing in missing_counts do
+			if missing == 0 then
+				expected_total += 1
+			elseif p > 0 then
+				expected_total += p ^ missing
+			end
+		end
+	end
+
+	return expected_total
+end
+
+const function estimate_cog_net_profit(
+	name: string,
+	cost: number,
+	round: number,
+	target_round: number,
+	data: Types.ClientStatCache,
+	challenge: any
+): number?
+	if name == "Monetize" then
+		return estimate_monetize_total_cogs(data, challenge, round, target_round) - cost
+	end
+
+	const per_round = COG_PER_ROUND_GAIN[name]
+	if not per_round then
+		return nil
+	end
+
+	const payout_rounds = math.max(0, target_round - round + 1)
+	return per_round * payout_rounds - cost
+end
+
+const function score_upgrade(
+	name: string,
+	round: number,
+	cost: number,
+	saving_for_drives: boolean,
+	data: Types.ClientStatCache,
+	challenge: any
+): number
 	const custom_enabled = StateConfig.rbc_upgrades
 	const custom_map = Config.Values.rbc_custom_upgrades
 	const is_cog_upg = StateConfig.rbc_cog_upgrades and COG_UPGRADES[name] ~= nil
+	const smart_cog = StateConfig.rbc_cog_upgrades and StateConfig.rbc_smart_cog_buy
+	const target_round = StateConfig.rbc_smart_cog_target_round
 
-	if is_cog_upg and round <= 15 then
-		return COG_UPGRADES[name] + 25
+	if is_cog_upg then
+		if smart_cog then
+			const net_profit = estimate_cog_net_profit(name, cost, round, target_round, data, challenge)
+			if net_profit and net_profit >= 1 then
+				const roi = net_profit / math.max(1, cost)
+				return 105 + math.min(50, net_profit * 2 + roi * 10)
+			end
+		elseif round <= 15 then
+			return COG_UPGRADES[name] + 25
+		end
 	end
 
 	if custom_enabled then
@@ -554,7 +702,8 @@ const function score_upgrade(name: string, round: number, saving_for_drives: boo
 		return -10
 	end
 
-	if StateConfig.rbc_cog_upgrades and round <= 12 and NEGATIVE_COG_UPGRADES[name] then
+	const neg_cutoff = if smart_cog then math.max(1, target_round - 2) else 12
+	if StateConfig.rbc_cog_upgrades and round <= neg_cutoff and NEGATIVE_COG_UPGRADES[name] then
 		return -10
 	end
 
@@ -590,7 +739,7 @@ const function ProcessUpgrades(upgrade_options: { any })
 		const name = opt[1]
 		const cost = opt[2] or 999
 		const locked = opt[3] == true
-		const score = score_upgrade(name, round, saving_for_drives)
+		const score = score_upgrade(name, round, cost, saving_for_drives, data, challenge)
 
 		if score <= 0 then
 			continue
@@ -599,9 +748,13 @@ const function ProcessUpgrades(upgrade_options: { any })
 		if cost <= cogs and score > best_buy_score then
 			best_buy_score = score
 			best_buy_idx = i
-		elseif cost > cogs and not locked and score >= best_lock_score then
-			best_lock_score = score
-			best_lock_idx = i
+		elseif cost > cogs and not locked then
+			-- Locking delays purchase until next round (1 fewer payout round for Cog ROI)
+			const lock_score = score_upgrade(name, round + 1, cost, saving_for_drives, data, challenge)
+			if lock_score >= best_lock_score then
+				best_lock_score = lock_score
+				best_lock_idx = i
+			end
 		end
 	end
 
@@ -617,8 +770,15 @@ const function ProcessUpgrades(upgrade_options: { any })
 		task.wait(0.35)
 	end
 
+	const skip_late_cog_reroll = saving_for_drives
+		and not StateConfig.rbc_upgrades
+		and StateConfig.rbc_cog_upgrades
+		and StateConfig.rbc_smart_cog_buy
+		and round > StateConfig.rbc_smart_cog_target_round - 2
+
 	if
-		StateConfig.rbc_reroll_upgrades
+		not skip_late_cog_reroll
+		and StateConfig.rbc_reroll_upgrades
 		and (challenge.RoundUpgradeRerolls or 0) < StateConfig.rbc_reroll_upgrades_max
 	then
 		const reroll_cost = Remotes.RoboBearConstants.GetUpgradeRerollCost(challenge.RoundUpgradeRerolls or 0, round)
@@ -734,6 +894,103 @@ const function ClaimEndScreenIfOpen(): boolean
 
 	task.spawn(handle_cog_amulet)
 	return true
+end
+
+const function CloseInfoBoxIfOpen()
+	pcall(Remotes.RoboBearGui.CloseInfoBox)
+	pcall(Remotes.MusicPlayer.SetClientOverrideSong, nil)
+
+	task.delay(0.35, function()
+		if not IsRoundRunning() then
+			const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
+			const ch_info = if gui then gui:FindFirstChild("ChallengeInfo") else nil
+			const rb_info = if ch_info then ch_info:FindFirstChild("RBChallengeInfo") else nil
+			if rb_info and rb_info:IsA("GuiObject") and rb_info.Visible then
+				rb_info.Visible = false
+			end
+		end
+	end)
+end
+
+const function SyncStateFromServer(): boolean
+	const was_running = IsRoundRunning()
+	const ok = Remotes.RefreshStat("RoboChallenges")
+	if not ok then
+		return false
+	end
+
+	if was_running and not IsRoundRunning() then
+		State.RoboBearPendingUntil = nil
+		CloseInfoBoxIfOpen()
+		const console = State.Console
+		if console then
+			console.Warn("RBC round end desync detected, synced state from server")
+		end
+		if not IsActive() then
+			task.spawn(function()
+				task.wait(0.4)
+				if not ClaimEndScreenIfOpen() then
+					pcall(Remotes.RoboBearGui.ClosePromptBox)
+					handle_cog_amulet()
+				end
+			end)
+		end
+	end
+
+	return true
+end
+
+const function is_finish_button_ready(): boolean
+	const gui = Player.PlayerGui:FindFirstChild("ScreenGui")
+	const ch_info = if gui then gui:FindFirstChild("ChallengeInfo") else nil
+	const rb_info = if ch_info then ch_info:FindFirstChild("RBChallengeInfo") else nil
+	if not rb_info or not rb_info:IsA("GuiObject") or not rb_info.Visible then
+		return true
+	end
+	const main_frame = rb_info:FindFirstChild("MainFrame")
+	const btn = if main_frame then main_frame:FindFirstChild("EndRoundButton") else nil
+	const txt = if btn then btn:FindFirstChild("Text1") else nil
+	if txt and txt:IsA("TextLabel") then
+		return txt.Text == "FINISH"
+	end
+	return true
+end
+
+const function EndRound(context: Types.Context, quit: boolean): boolean
+	if not quit then
+		-- Wait for BSS UI to flip QUIT -> FINISH and let final pollen/mob callbacks settle
+		WaitWhile(function()
+			return not context.Cancelled and IsRoundRunning() and not is_finish_button_ready()
+		end, 1.5)
+
+		WaitWhile(function()
+			return not context.Cancelled and IsRoundRunning()
+		end, 0.6)
+
+		if context.Cancelled or not IsRoundRunning() then
+			return true
+		end
+	end
+
+	Remotes.Event.RoboBearRoundEnd(quit)
+	WaitWhile(function()
+		return not context.Cancelled and IsRoundRunning()
+	end, 4)
+
+	if context.Cancelled or not IsRoundRunning() then
+		return true
+	end
+
+	SyncStateFromServer()
+	if not IsRoundRunning() then
+		return true
+	end
+
+	-- Server still reports the round active: sync Totals in case client quest progress drifted ahead
+	if not quit then
+		Remotes.RefreshStat("Totals")
+	end
+	return false
 end
 
 const function SetPromptListeners(enabled: boolean)
@@ -867,6 +1124,57 @@ end
 
 const DRIVE_BUY_ORDER = { "Glitched", "Red", "Blue", "White" }
 
+const function get_drive_shop_pos(): Vector3
+	const fallback = Shops.DigitalBeeShop
+	const shops_folder = workspace:FindFirstChild("Shops")
+	if not shops_folder then
+		return fallback
+	end
+
+	local best_pos = fallback
+	local best_dist = 20
+
+	for _, shop in shops_folder:GetChildren() do
+		local part: BasePart? = nil
+		const floor = shop:FindFirstChild("Floor")
+		if floor and floor:IsA("ObjectValue") then
+			const floor_val = floor.Value
+			if floor_val and floor_val:IsA("BasePart") then
+				part = floor_val
+			end
+		end
+
+		if not part then
+			const terrain = shop:FindFirstChild("Terrain")
+			if terrain and terrain:IsA("ObjectValue") then
+				const terrain_val = terrain.Value
+				if terrain_val and terrain_val:IsA("BasePart") then
+					part = terrain_val
+				end
+			elseif terrain and terrain:IsA("BasePart") then
+				part = terrain
+			end
+		end
+
+		if part then
+			const dist = (part.Position - fallback).Magnitude
+			if dist < best_dist then
+				best_dist = dist
+				best_pos = Vector3.new(part.Position.X, part.Position.Y + part.Size.Y * 0.5 + 3, part.Position.Z)
+			end
+		end
+	end
+
+	return best_pos
+end
+
+const function can_afford_drive_item(item: any, data: Types.ClientStatCache): boolean
+	if type(item) == "table" and item.Category == "Honey" and type(item.Amount) == "number" then
+		return Player.CoreStats.Honey.Value >= item.Amount
+	end
+	return Remotes.ItemPackages.PlayerHas(item, data) == true
+end
+
 const function find_affordable_drive(data: Types.ClientStatCache): { Color: string, Bundle: string, EggKey: string }?
 	const wanted = StateConfig.rbc_buy_drives
 	const ItemPackages = Remotes.ItemPackages
@@ -882,7 +1190,7 @@ const function find_affordable_drive(data: Types.ClientStatCache): { Color: stri
 		end
 
 		const pack = { Category = "Bundle", Type = info.Bundle, Amount = 1 }
-		if not ItemPackages.CanPurchase(pack, data) then
+		if not ItemPackages.CanPurchase(pack, data) or not ItemPackages.CanGive(pack, data) then
 			continue
 		end
 
@@ -890,7 +1198,7 @@ const function find_affordable_drive(data: Types.ClientStatCache): { Color: stri
 		if type(cost) == "table" then
 			local afford = true
 			for _, item in cost do
-				if not ItemPackages.PlayerHas(item, data) then
+				if not can_afford_drive_item(item, data) then
 					afford = false
 					break
 				end
@@ -909,6 +1217,10 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 		return true
 	end
 
+	if os.clock() < drive_buy_cooldown_until then
+		return true
+	end
+
 	if not find_affordable_drive(data) then
 		return true
 	end
@@ -916,9 +1228,26 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 	const console = assert(State.Console)
 	console.Status(true, "Buying RBC Drives")
 
-	if not Movement.Move(Shops.DigitalBeeShop, "Digital Bee Shop", nil, true) then
-		return false
+	const shop_pos = get_drive_shop_pos()
+	if not Movement.Move(shop_pos, "Digital Bee Shop", nil, true) then
+		if context.Cancelled then
+			return false
+		end
+		drive_buy_failures += 1
+		drive_buy_cooldown_until = os.clock() + math.min(30 * 2 ^ (drive_buy_failures - 1), 180)
+		console.Warn("Could not reach Digital Bee Shop, skipping drive buy temporarily")
+		return true
 	end
+
+	const humanoid, root = State.Humanoid, State.Root
+	-- Movement.Move accepts up to 9 studs away; step tightly onto the alcove floor so server shop-bounds check passes
+	if (root.Position - shop_pos).Magnitude > 2.5 then
+		Walk.WalkTo(humanoid, root, shop_pos, 2.5, false)
+		humanoid:Move(Vector3.zero, false)
+	end
+
+	local purchased_any = false
+	local failed_purchase = false
 
 	for _ = 1, 20 do
 		if context.Cancelled then
@@ -932,20 +1261,49 @@ const function BuyDrives(context: Types.Context, data: Types.ClientStatCache): b
 		end
 
 		const before = live.Eggs[entry.EggKey] or 0
-		console.Log(`Buying {entry.Color} Drive`)
-		Remotes.Event.ItemPackageEvent("Purchase", {
+		const pack: Types.EquipData = {
 			Category = "Bundle",
 			Type = entry.Bundle,
 			Amount = 1,
-		})
+		}
 
-		WaitWhile(function()
-			return not context.Cancelled and (Remotes.Cache().Eggs[entry.EggKey] or 0) == before
-		end, 2)
+		console.Log(`Buying {entry.Color} Drive`)
+		local ok_call, bought = pcall(Remotes.Event.ItemPackageEvent, "Purchase", pack)
 
-		if (Remotes.Cache().Eggs[entry.EggKey] or 0) == before then
+		if (not ok_call or not bought) and not context.Cancelled then
+			Walk.WalkTo(humanoid, root, shop_pos, 1.5, false)
+			humanoid:Move(Vector3.zero, false)
+			task.wait(0.2)
+			ok_call, bought = pcall(Remotes.Event.ItemPackageEvent, "Purchase", pack)
+		end
+
+		if not ok_call or not bought then
+			Remotes.RefreshStat("Eggs")
+			failed_purchase = true
 			break
 		end
+
+		purchased_any = true
+		WaitWhile(function()
+			return not context.Cancelled and (Remotes.Cache().Eggs[entry.EggKey] or 0) == before
+		end, 1.5)
+
+		if (Remotes.Cache().Eggs[entry.EggKey] or 0) == before then
+			Remotes.RefreshStat("Eggs")
+			if (Remotes.Cache().Eggs[entry.EggKey] or 0) == before then
+				failed_purchase = true
+				break
+			end
+		end
+	end
+
+	if failed_purchase then
+		drive_buy_failures += 1
+		drive_buy_cooldown_until = os.clock() + math.min(30 * 2 ^ (drive_buy_failures - 1), 180)
+		console.Warn("Drive purchase did not complete, backing off before retry")
+	elseif purchased_any then
+		drive_buy_failures = 0
+		drive_buy_cooldown_until = 0
 	end
 
 	return not context.Cancelled
@@ -1143,6 +1501,9 @@ return {
 	GetBestField = GetBestField,
 	SetPromptListeners = SetPromptListeners,
 	ClaimEndScreenIfOpen = ClaimEndScreenIfOpen,
+	CloseInfoBoxIfOpen = CloseInfoBoxIfOpen,
+	SyncStateFromServer = SyncStateFromServer,
+	EndRound = EndRound,
 	BuyDrives = BuyDrives,
 	BuyRoboPass = BuyRoboPass,
 	EquipGear = EquipGear,

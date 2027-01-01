@@ -52,6 +52,7 @@ export type Events = {
 	WindShrineTrigger: () -> (),
 
 	-- RemoteFunctions
+	RetrievePlayerStat: (stat: string) -> any,
 	WindShrineDonation: (item: string, amount: number) -> (),
 	ItemPackageEvent: (action: string, data: EquipData) -> boolean,
 }

@@ -96,6 +96,16 @@ return UI.Tab("RBC", "rbxassetid://113324128574355", {
 
 	UI.Folder("Upgrade Settings", {
 		UI.Switch("Buy Cog Upgrades", "rbc_cog_upgrades", true),
+		UI.Switch("Smart Buy Cog Upgrades", "rbc_smart_cog_buy", true, {
+			Indent = true,
+			ShowIf = { Id = "rbc_cog_upgrades" },
+			Tooltip = "Only buys Cog upgrades whose expected Cog return through Target Clear Round exceeds their actual Cog cost (stops buying late-round losses).",
+		}),
+		UI.Slider("Target Clear Round (Smart Buy)", "rbc_smart_cog_target_round", 5, 25, 14, {
+			Indent = true,
+			ShowIf = { Id = "rbc_cog_upgrades" },
+			Tooltip = "Average last round you complete (e.g. 13-15). Used by Smart Buy to compute Cog break-even and net profit.",
+		}),
 		UI.Switch("Reroll After Buying", "rbc_reroll_upgrades", false),
 		UI.Slider("Maximum Rerolls (Upgrades)", "rbc_reroll_upgrades_max", 0, 5, 2),
 		UI.Switch("Buy Custom Upgrades", "rbc_upgrades", false),
