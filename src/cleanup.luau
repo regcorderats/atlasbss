@@ -1,4 +1,5 @@
 const State = require("@s/state")
+const Config = require("@s/core/config")
 const Hooks = require("@s/listeners/state").List
 
 const Listeners = require("@s/core/listeners")
@@ -9,6 +10,7 @@ const CloseWebsocket = require("@s/integrations/websocket").Close
 
 return function(screen: ScreenGui)
 	State.Active = false
+	Config.SaveConfig(true)
 	CloseWebsocket()
 
 	Listeners.DisconnectAll()

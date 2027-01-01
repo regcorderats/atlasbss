@@ -24,6 +24,12 @@ const ok, initialized = xpcall(function()
 		return false
 	end
 
+	const Remotes = require("@s/remotes")
+	Services.WaitWhile(function()
+		const data = Remotes.Cache()
+		return not data or type(data.Honeycomb) ~= "table"
+	end, 10)
+
 	--this also loads other config actions
 	const LibraryConfigActions = require("@s/ui_config_actions")
 	require("@s/movement/field").Load()
@@ -68,6 +74,10 @@ end
 
 const ClaimHive = require("@s/checks/hive")
 ClaimHive()
+
+if require("@s/state").Bees == 0 then
+	require("@s/movement/field").Load()
+end
 
 require("@s/listeners")
 require("@s/tasks/setup")

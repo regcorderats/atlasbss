@@ -85,7 +85,11 @@ OnChange("config_select", function(value)
 end)
 
 register_action("config_load", "Config Loaded", function()
-	return Utils.LoadConfig(State.SelectedConfig)
+	const ok, err = Utils.LoadConfig(State.SelectedConfig)
+	if ok then
+		Autoload.SetOwn(State.ActiveConfig)
+	end
+	return ok, err
 end, {
 	Message = function()
 		return `Loaded config: {State.ActiveConfig}`

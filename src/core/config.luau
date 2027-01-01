@@ -1,6 +1,10 @@
 const Types = require("@s/types")
 const State = require("@s/state")
-const HttpService = require("@s/services").HttpService
+const Listeners = require("@s/core/listeners")
+const Services = require("@s/services")
+const HttpService = Services.HttpService
+const Players = Services.Players
+const LocalPlayer = Services.LocalPlayer
 
 export type ConfigValue = boolean | number | string | { [string]: boolean? }
 export type ActionCallback = (new: ConfigValue?, old: ConfigValue?, loaded: boolean?) -> ()
@@ -129,11 +133,28 @@ const function Export(include_private: boolean?): string
 	return HttpService:JSONEncode(config)
 end
 
+const function CountCustom(): number
+	local count = 0
+	for id, default in Defaults do
+		if not values_equal(StateConfig[id], default) then
+			count += 1
+		end
+	end
+	return count
+end
+
 const function WriteConfig(name: string, contents: string?): (boolean, string?)
+	const payload = contents or Export(true)
 	const ok, err = pcall(function()
-		-- stylua: ignore
-		if not isfolder("atlas") then makefolder("atlas") end
-		writefile(`atlas/{name}.json`, contents or Export(true))
+		const has_folder_ok, has_folder = pcall(isfolder, "atlas")
+		if not has_folder_ok or not has_folder then
+			makefolder("atlas")
+		end
+
+		writefile(`atlas/{name}.json`, payload)
+		if #payload > 2 then
+			pcall(writefile, `atlas/_backup_{name}.json`, payload)
+		end
 	end)
 
 	return ok, if ok then nil else tostring(err)
@@ -158,7 +179,7 @@ const function SaveConfig(now: boolean?, force: boolean?): (boolean, string?)
 		changed = false
 	else
 		changed = true
-		pending_save = task.delay(1, function()
+		pending_save = task.delay(0.25, function()
 			pending_save = nil
 			const ok, err = SaveConfig(true)
 
@@ -175,6 +196,15 @@ const function SaveConfig(now: boolean?, force: boolean?): (boolean, string?)
 
 	return true, nil
 end
+
+Listeners.Add(
+	"config_save_leave",
+	Players.PlayerRemoving:Connect(function(player)
+		if player == LocalPlayer then
+			SaveConfig(true)
+		end
+	end)
+)
 
 const function run_action(id: string, value: ConfigValue?, old: ConfigValue?, loaded: boolean?)
 	-- stylua: ignore start
@@ -283,6 +313,7 @@ return {
 	Events = Events,
 
 	IsPrivate = IsPrivate,
+	CountCustom = CountCustom,
 	GenerateDefaults = GenerateDefaults,
 	GetSliderValue = GetSliderValue,
 	SaveConfig = SaveConfig,

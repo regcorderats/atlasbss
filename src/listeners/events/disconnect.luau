@@ -202,6 +202,7 @@ const function on_changed(err: string?)
 
 	State.Active = false
 	Context.Cancelled = true
+	Config.SaveConfig(true)
 
 	if StateConfig.auto_rejoin then
 		if clear_queue then

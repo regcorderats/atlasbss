@@ -83,11 +83,27 @@ const function DeleteConfig(name: string): (boolean, string?)
 	return true, nil
 end
 
+const function is_valid_json_table(raw: unknown): boolean
+	if type(raw) ~= "string" or raw == "" then
+		return false
+	end
+
+	const ok, decoded = pcall(HttpService.JSONDecode, HttpService, raw)
+	return ok and type(decoded) == "table"
+end
+
 const function read_config(name: string, save: boolean): (string?, string?)
-	-- stylua: ignore start
 	const path = `atlas/{name}.json`
-	if not isfile(path) then return nil, "Config file not found" end
-	-- stylua: ignore end
+	const backup_path = `atlas/_backup_{name}.json`
+
+	const has_main_ok, has_main = pcall(isfile, path)
+	const has_backup_ok, has_backup = pcall(isfile, backup_path)
+	const main_exists = has_main_ok and has_main == true
+	const backup_exists = has_backup_ok and has_backup == true
+
+	if not main_exists and not backup_exists then
+		return nil, "Config file not found"
+	end
 
 	if save then
 		-- stylua: ignore start
@@ -95,12 +111,32 @@ const function read_config(name: string, save: boolean): (string?, string?)
 		if not saved then return nil, err end
 	end
 
-	-- stylua: ignore start
-	const ok, raw = pcall(readfile, path)
-	if not ok then return nil, `Failed to read config file: {raw}` end
-	-- stylua: ignore end
+	if main_exists then
+		const ok, raw = pcall(readfile, path)
+		if ok and is_valid_json_table(raw) then
+			if #raw > 2 or not backup_exists then
+				return raw, nil
+			end
+		end
+	end
 
-	return raw, nil
+	if backup_exists then
+		const ok_b, raw_b = pcall(readfile, backup_path)
+		if ok_b and is_valid_json_table(raw_b) then
+			pcall(writefile, path, raw_b)
+			return raw_b, nil
+		end
+	end
+
+	if main_exists then
+		const ok, raw = pcall(readfile, path)
+		if ok then
+			return raw, nil
+		end
+		return nil, `Failed to read config file: {raw}`
+	end
+
+	return nil, "Config file could not be read"
 end
 
 const function copy_config(name: string, new_name: string): (boolean, string?)
@@ -207,7 +243,7 @@ const function ImportJSON(json_string: string, loaded_name: string?): (boolean, 
 			end
 		elseif type(import) == "string" and type(default) == "string" then
 			if id == "field" then
-				if FieldNames[import] then
+				if FieldNames[import] or workspace.FlowerZones:FindFirstChild(import) ~= nil then
 					new = import
 				end
 			elseif id ~= "color" or pcall(Color3.fromHex, import) then
