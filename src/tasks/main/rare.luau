@@ -318,10 +318,15 @@ const function fight_robo_party(context: Types.Context): boolean
 	console.Status(true, "Killing", `{label} in {field}`)
 	SetField(field, true)
 
+	const is_cogmower = bucket == Items.PartyCog
 	local last_pos = pos
 	const options: Types.Context = {
-		Origin = last_pos,
-		Range = 35,
+		Origin = if is_cogmower then nil else last_pos,
+		Range = if is_cogmower then nil else 42,
+		NoFarm = is_cogmower or nil,
+		HasteOnly = is_cogmower or nil,
+		IgnoreTokenLink = is_cogmower or nil,
+		SkipFlower = is_cogmower or nil,
 		SkipConvert = true,
 		SkipSprinklers = true,
 		SkipMask = true,
@@ -349,7 +354,7 @@ const function fight_robo_party(context: Types.Context): boolean
 
 		Combat.UseMaterials(context, "Robo Party")
 		last_pos = current_pos
-		options.Origin = current_pos
+		options.Origin = if is_cogmower then nil else current_pos
 		options.Avoid = build_party_avoid()
 
 		Farm(options)

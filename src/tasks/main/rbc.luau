@@ -196,8 +196,20 @@ const function fight_rbc_mob(context: Types.Context, bucket_key: string, label: 
 		if field ~= State.FieldName then
 			Field.Set(field, true, true)
 		end
-		context.Origin = pos
-		context.Range = 28
+
+		if bucket_key == "CogTurret" then
+			context.Origin = pos
+			context.Range = 42
+		else
+			-- Never glue onto Cogmowers: let bees fight across the field while we skip combat tokens and dodge freely
+			context.Origin = nil
+			context.Range = nil
+			context.NoFarm = true
+			context.HasteOnly = true
+			context.IgnoreTokenLink = true
+			context.SkipFlower = true
+			context.SkipOverlap = true
+		end
 		return true
 	end
 

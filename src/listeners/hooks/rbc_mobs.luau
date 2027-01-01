@@ -130,7 +130,7 @@ const function get_existing()
 end
 
 return function()
-	const enabled = StateConfig.roboparty or StateConfig.rbc_enabled
+	const enabled = StateConfig.roboparty or StateConfig.rbc_enabled or StateConfig.avoid_mobs
 
 	if not enabled then
 		Listeners.Disconnect("rbc_mobs_create")

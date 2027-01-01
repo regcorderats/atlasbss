@@ -22,6 +22,9 @@ MarksToggle()
 const DupedToggle = require("@s/listeners/hooks/duped")
 DupedToggle()
 
+const RBCMobsToggle = require("@s/listeners/hooks/rbc_mobs")
+RBCMobsToggle()
+
 const Websocket = require("@s/integrations/websocket")
 Websocket.Connect()
 return nil

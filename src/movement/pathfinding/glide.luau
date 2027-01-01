@@ -1002,10 +1002,249 @@ const function GlideToPrecise(
 	return result
 end
 
+export type EvadeBounds = {
+	MinX: number,
+	MaxX: number,
+	MinZ: number,
+	MaxZ: number,
+	GroundY: number,
+	Field: string,
+}
+
+local evading_glider = false
+
+const function CanEvade(): boolean
+	return os.clock() >= disabled_until and Remotes.Cache().EquippedParachute == "Glider"
+end
+
+const function IsEvading(): boolean
+	return evading_glider
+end
+
+const function is_evade_arc_clear(from: Vector3, to: Vector3, player: PlayerStats, bounds: EvadeBounds): boolean
+	const delta = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+	if delta.Magnitude < 12 then
+		return false
+	end
+
+	if not find_ground(to, 8, player.RootHeight) then
+		return false
+	end
+
+	const direction = delta.Unit
+	const cruise_y = math.max(from.Y + 1, bounds.GroundY + 6.0)
+	const start_pt = Vector3.new(from.X, cruise_y, from.Z)
+	const end_pt = Vector3.new(to.X, cruise_y, to.Z)
+	const rotation = CFrame.lookAlong(Vector3.zero, direction)
+	const box_size = Vector3.new(3, 3.5, 3)
+
+	return workspace:Blockcast(rotation + start_pt, box_size, end_pt - start_pt, params) == nil
+end
+
+const function GlideEvade(
+	target: Vector3,
+	bounds: EvadeBounds,
+	is_still_in_danger: ((pos: Vector3) -> boolean)?,
+	retarget_fn: ((pos: Vector3) -> Vector3?)?
+): "evaded" | "skipped" | "cancelled"
+	const humanoid, root = State.Humanoid, State.Root
+	const player = get_player_stats()
+	if not player or os.clock() < disabled_until then
+		return "skipped"
+	end
+
+	const start_pos = root.Position
+	const dist = horizontal_distance(start_pos, target)
+	if dist < 14 or dist > 78 then
+		return "skipped"
+	end
+
+	const already_airborne = Walk.InAir(State.Character, humanoid) or humanoid.FloorMaterial == Enum.Material.Air
+	if already_airborne then
+		const alt = start_pos.Y - bounds.GroundY
+		if alt < 3.0 and root.AssemblyLinearVelocity.Y < -20 then
+			return "skipped"
+		end
+	elseif humanoid:GetState() ~= Enum.HumanoidStateType.Running then
+		return "skipped"
+	end
+
+	update_raycast_params()
+	if not is_evade_arc_clear(start_pos, target, player, bounds) then
+		return "skipped"
+	end
+
+	evading_glider = true
+	const prev_status = State.Status
+	State.Status = nil
+	ShiftLock(false)
+
+	for _ = 1, 2 do
+		if not State.Gyro then
+			break
+		end
+		Heartbeat:Wait()
+	end
+
+	local cur_target = target
+	const init_delta = Vector3.new(cur_target.X - root.Position.X, 0, cur_target.Z - root.Position.Z)
+	if init_delta.Magnitude < 6 then
+		State.Status = prev_status
+		evading_glider = false
+		return "skipped"
+	end
+	local direction = init_delta.Unit
+
+	if not already_airborne then
+		const align_end = os.clock() + 0.06
+		while os.clock() < align_end do
+			if Stopped(humanoid) then
+				State.Status = prev_status
+				evading_glider = false
+				return "cancelled"
+			end
+			const to_goal = Vector3.new(cur_target.X - root.Position.X, 0, cur_target.Z - root.Position.Z)
+			if to_goal.Magnitude < 4 then
+				State.Status = prev_status
+				evading_glider = false
+				return "skipped"
+			end
+			const unit = to_goal.Unit
+			humanoid:Move(unit, false)
+			const look = root.CFrame.LookVector
+			const hlook = Vector3.new(look.X, 0, look.Z)
+			if hlook.Magnitude > 0.1 and hlook.Unit:Dot(unit) >= 0.85 then
+				break
+			end
+			PreRender:Wait()
+		end
+
+		if Stopped(humanoid) then
+			State.Status = prev_status
+			evading_glider = false
+			return "cancelled"
+		end
+		Walk.Jump()
+	end
+
+	const started = os.clock()
+	const open_ready_at = if already_airborne then started else started + MIN_OPEN_TIME
+	const end_time = started + 1.45
+	local next_retarget = started + 0.12
+	local opened = root:FindFirstChild("SteeringVelocity") ~= nil
+	local closing = false
+	local closed = false
+	local result: "evaded" | "skipped" | "cancelled" = "evaded"
+
+	while os.clock() < end_time do
+		if Stopped(humanoid) then
+			result = "cancelled"
+			break
+		end
+
+		const now = os.clock()
+		const elapsed = now - started
+		const pos = root.Position
+
+		if elapsed > 0.18 and humanoid.FloorMaterial ~= Enum.Material.Air then
+			break
+		end
+
+		if retarget_fn and not closing and now >= next_retarget then
+			next_retarget = now + 0.10
+			const alt_target = retarget_fn(pos)
+			if alt_target then
+				const ad = Vector3.new(alt_target.X - pos.X, 0, alt_target.Z - pos.Z)
+				if ad.Magnitude >= 8 then
+					const au = ad.Unit
+					const look = root.CFrame.LookVector
+					const hlook = Vector3.new(look.X, 0, look.Z)
+					if hlook.Magnitude < 0.1 or hlook.Unit:Dot(au) >= 0.25 then
+						cur_target = alt_target
+						direction = au
+					end
+				end
+			end
+		end
+
+		const offset = Vector3.new(cur_target.X - pos.X, 0, cur_target.Z - pos.Z)
+		const horiz = offset.Magnitude
+		const unit = if horiz > 0.5 then offset.Unit else direction
+
+		if not opened then
+			humanoid:Move(unit, false)
+			const look = root.CFrame.LookVector
+			const hlook = Vector3.new(look.X, 0, look.Z)
+			const facing = hlook.Magnitude > 0.1 and hlook.Unit:Dot(unit) >= 0.82
+
+			if now >= open_ready_at and facing then
+				opened = toggle_glider(humanoid, root, true)
+			end
+
+			if already_airborne and not opened and elapsed > 0.42 and pos.Y - bounds.GroundY < 3.2 then
+				break
+			end
+		elseif not closed then
+			if horiz > 2 then
+				humanoid:Move(unit, false)
+			else
+				humanoid:Move(Vector3.zero, false)
+			end
+
+			const fall = fall_time(player, math.max(0, pos.Y - bounds.GroundY))
+			const coast = coast_distance(player, fall)
+			const look = root.CFrame.LookVector
+			const hlook = Vector3.new(look.X, 0, look.Z)
+			const look_dir = if hlook.Magnitude > 0.1 then hlook.Unit else unit
+			const proj_x = pos.X + look_dir.X * (coast + 4)
+			const proj_z = pos.Z + look_dir.Z * (coast + 4)
+
+			const near_edge = proj_x < bounds.MinX - 2
+				or proj_x > bounds.MaxX + 2
+				or proj_z < bounds.MinZ - 2
+				or proj_z > bounds.MaxZ + 2
+			const out_of_field = FindField(pos) ~= bounds.Field
+			const reached = horiz <= coast + 2.5 or offset:Dot(direction) <= 1
+			const clear_enough = is_still_in_danger ~= nil and not is_still_in_danger(pos) and horiz <= coast + 8
+
+			closing = closing or reached or near_edge or out_of_field or clear_enough
+			if closing then
+				closed = toggle_glider(humanoid, root, false)
+			end
+		else
+			if horiz > 2.5 then
+				humanoid:Move(unit, false)
+			else
+				humanoid:Move(Vector3.zero, false)
+			end
+		end
+
+		PreRender:Wait()
+	end
+
+	ensure_glider_closed(humanoid, root)
+	humanoid:Move(Vector3.zero, false)
+	State.Status = prev_status
+	evading_glider = false
+
+	if not already_airborne and result == "evaded" and not opened and os.clock() - started > MIN_OPEN_TIME + 0.55 then
+		disabled_until = os.clock() + 30
+	end
+
+	if result == "evaded" and not opened then
+		return "skipped"
+	end
+
+	return result
+end
+
 return {
 	GetRoute = GetRoute,
 	Glide = Glide,
 	GlideOnly = GlideOnly,
 	EstimatePreciseTime = EstimatePreciseTime,
 	GlideToPrecise = GlideToPrecise,
+	CanEvade = CanEvade,
+	IsEvading = IsEvading,
+	GlideEvade = GlideEvade,
 }
