@@ -308,6 +308,111 @@ const function add_passive_row(parent: GuiObject, row: Tracker.PassiveComboRow, 
 	stat.Parent = card
 end
 
+const function add_petal_summary_row(parent: GuiObject, total: number, per_hr: number, order: number)
+	const card = Instance.new("Frame")
+	card.BackgroundColor3 = Utils.ObjectColor
+	card.BackgroundTransparency = 0.25
+	card.BorderSizePixel = 0
+	card.Size = UDim2.new(1, -6, 0, 34)
+	card.LayoutOrder = order
+	Utils.AddCorner(card, 5)
+	card.Parent = parent
+
+	const swatch = Instance.new("Frame")
+	swatch.BackgroundColor3 = Color3.fromRGB(255, 130, 201)
+	swatch.BorderSizePixel = 0
+	swatch.Position = UDim2.fromOffset(6, 5)
+	swatch.Size = UDim2.fromOffset(6, 24)
+	Utils.AddCorner(swatch, 3)
+	swatch.Parent = card
+
+	const title = Instance.new("TextLabel")
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamBold
+	title.Text = "Total Petals Caught"
+	title.TextColor3 = Color3.fromRGB(240, 244, 250)
+	title.TextSize = 12
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Position = UDim2.fromOffset(18, 3)
+	title.Size = UDim2.new(0.56, -18, 0, 15)
+	title.Parent = card
+
+	const sub = Instance.new("TextLabel")
+	sub.BackgroundTransparency = 1
+	sub.Font = Enum.Font.Gotham
+	sub.Text = string.format("Avg: %.1f/hr  |  %.2f/min", per_hr, per_hr / 60)
+	sub.TextColor3 = Color3.fromRGB(165, 174, 190)
+	sub.TextSize = 10
+	sub.TextXAlignment = Enum.TextXAlignment.Left
+	sub.Position = UDim2.fromOffset(18, 18)
+	sub.Size = UDim2.new(0.56, -18, 0, 13)
+	sub.Parent = card
+
+	const stat = Instance.new("TextLabel")
+	stat.BackgroundTransparency = 1
+	stat.Font = Enum.Font.GothamBold
+	stat.Text = string.format("%d (%.1f/hr)", total, per_hr)
+	stat.TextColor3 = if total > 0 then Color3.fromRGB(255, 155, 215) else Color3.fromRGB(170, 178, 192)
+	stat.TextSize = 12
+	stat.TextXAlignment = Enum.TextXAlignment.Right
+	stat.Position = UDim2.new(0.56, 0, 0, 9)
+	stat.Size = UDim2.new(0.44, -8, 0, 16)
+	stat.Parent = card
+end
+
+const function add_petal_color_row(parent: GuiObject, row: Tracker.PetalTrackRow, order: number)
+	const card = Instance.new("Frame")
+	card.BackgroundColor3 = Utils.ObjectColor
+	card.BackgroundTransparency = 0.4
+	card.BorderSizePixel = 0
+	card.Size = UDim2.new(1, -6, 0, 30)
+	card.LayoutOrder = order
+	Utils.AddCorner(card, 5)
+	card.Parent = parent
+
+	const swatch = Instance.new("Frame")
+	swatch.BackgroundColor3 = row.Color3
+	swatch.BorderSizePixel = 0
+	swatch.Position = UDim2.fromOffset(6, 5)
+	swatch.Size = UDim2.fromOffset(6, 20)
+	Utils.AddCorner(swatch, 3)
+	swatch.Parent = card
+
+	const title = Instance.new("TextLabel")
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.GothamBold
+	title.Text = `{row.Color} Petal`
+	title.TextColor3 = Color3.fromRGB(235, 240, 248)
+	title.TextSize = 11
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.TextTruncate = Enum.TextTruncate.AtEnd
+	title.Position = UDim2.fromOffset(18, 2)
+	title.Size = UDim2.new(0.56, -18, 0, 14)
+	title.Parent = card
+
+	const sub = Instance.new("TextLabel")
+	sub.BackgroundTransparency = 1
+	sub.Font = Enum.Font.Gotham
+	sub.Text = string.format("Share: %.1f%%", row.SharePct)
+	sub.TextColor3 = Color3.fromRGB(155, 164, 180)
+	sub.TextSize = 10
+	sub.TextXAlignment = Enum.TextXAlignment.Left
+	sub.Position = UDim2.fromOffset(18, 16)
+	sub.Size = UDim2.new(0.56, -18, 0, 12)
+	sub.Parent = card
+
+	const stat = Instance.new("TextLabel")
+	stat.BackgroundTransparency = 1
+	stat.Font = Enum.Font.GothamBold
+	stat.Text = string.format("%d (%.1f/hr)", row.Count, row.RatePerHr)
+	stat.TextColor3 = Color3.fromRGB(220, 228, 242)
+	stat.TextSize = 11
+	stat.TextXAlignment = Enum.TextXAlignment.Right
+	stat.Position = UDim2.new(0.56, 0, 0, 7)
+	stat.Size = UDim2.new(0.44, -8, 0, 15)
+	stat.Parent = card
+end
+
 return function(parent: ScreenGui, main_window: GuiObject): TrackerWindow
 	const main = Instance.new("Frame")
 	main.Active = true
@@ -399,7 +504,7 @@ return function(parent: ScreenGui, main_window: GuiObject): TrackerWindow
 		const rate = snap.SessionHoney / math.max(1, snap.Elapsed) * 3600
 		const status_tag = if snap.Paused then " [PAUSED]" else ""
 		summary.Text =
-			`{FormatTime(snap.Elapsed)}{status_tag}  |  Est: {FormatNum(snap.TotalEstimatedHoney)}  |  {FormatNum(rate)}/hr  |  Combos: {#snap.HiveCombos}H / {#snap.Passives}P`
+			`{FormatTime(snap.Elapsed)}{status_tag}  |  Est: {FormatNum(snap.TotalEstimatedHoney)}  |  {FormatNum(rate)}/hr  |  Petals: {snap.TotalPetalsCaught}`
 
 		clear_rows()
 
@@ -440,11 +545,25 @@ return function(parent: ScreenGui, main_window: GuiObject): TrackerWindow
 			order += 1
 			if #snap.Passives == 0 then
 				add_empty_label(list_box, "  No Passives / Ability Combos detected yet.", order)
+				order += 1
 			else
 				for _, p in snap.Passives do
 					add_passive_row(list_box, p, order)
 					order += 1
 				end
+			end
+
+			add_section_header(
+				list_box,
+				string.format("Petals Caught - Total: %d (%.1f/hr)", snap.TotalPetalsCaught, snap.PetalsPerHour),
+				order
+			)
+			order += 1
+			add_petal_summary_row(list_box, snap.TotalPetalsCaught, snap.PetalsPerHour, order)
+			order += 1
+			for _, pt in snap.PetalsByColor do
+				add_petal_color_row(list_box, pt, order)
+				order += 1
 			end
 		end
 	end

@@ -46,6 +46,8 @@ export type StatusCardPayload = {
 	ShowCombos: boolean,
 	HiveCombos: { Types.HiveComboRow },
 	Passives: { Types.PassiveComboRow },
+	TotalPetalsCaught: number?,
+	PetalsPerHour: number?,
 }
 
 const W = 820
@@ -322,7 +324,17 @@ const function Render(payload: StatusCardPayload): string
 		for _, p in payload.Passives do
 			total_p_trig += p.Triggers
 		end
-		PngCanvas.DrawText(c, rx + 12, cur_y + 10, `COMBOS (HIVE:{total_hc_trig}X  PASSIVE:{total_p_trig}X)`, C.TEXT, 1)
+		PngCanvas.DrawText(c, rx + 12, cur_y + 10, `COMBOS (H:{total_hc_trig}X P:{total_p_trig}X)`, C.TEXT, 1)
+		const petal_cnt = payload.TotalPetalsCaught or 0
+		const petal_hr = payload.PetalsPerHour or 0
+		PngCanvas.DrawTextRight(
+			c,
+			rx + half_w - 12,
+			cur_y + 10,
+			string.format("PETALS: %d (%.0f/H)", petal_cnt, petal_hr),
+			if petal_cnt > 0 then C.PINK else C.MUTED,
+			1
+		)
 
 		local cy = cur_y + 26
 		-- Hive Combos sub-list (up to 5, triggered combos sorted first)

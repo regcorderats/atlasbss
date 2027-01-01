@@ -66,6 +66,14 @@ export type PassiveComboRow = {
 	LastTriggered: number?,
 }
 
+export type PetalTrackRow = {
+	Color: string,
+	Color3: Color3,
+	Count: number,
+	RatePerHr: number,
+	SharePct: number,
+}
+
 export type TrackerSnapshot = {
 	Paused: boolean,
 	Elapsed: number,
@@ -82,6 +90,9 @@ export type TrackerSnapshot = {
 	Passives: { PassiveComboRow },
 	TotalHiveComboTriggers: number,
 	TotalPassiveTriggers: number,
+	TotalPetalsCaught: number,
+	PetalsPerHour: number,
+	PetalsByColor: { PetalTrackRow },
 }
 
 const honey_val = Player.CoreStats.Honey
@@ -237,6 +248,48 @@ type TrackedTriangulate = {
 const tracked_marks: { [number]: TrackedMark } = {}
 const recent_triangulates: { TrackedTriangulate } = {}
 local star_shower_until = 0
+
+-- Exact Petals Caught tracking (PluckedPetal ID -> Color + PetalCollected server event)
+type LivePetalInfo = {
+	Color: string,
+	Expires: number,
+}
+
+const PETAL_FALLBACK_COLORS: { [string]: Color3 } = {
+	Red = Color3.fromRGB(249, 34, 34),
+	Blue = Color3.fromRGB(33, 66, 249),
+	White = Color3.fromRGB(249, 249, 249),
+	Green = Color3.fromRGB(35, 232, 5),
+	Black = Color3.fromRGB(58, 60, 68),
+	Yellow = Color3.fromRGB(238, 204, 79),
+	Scarlet = Color3.fromRGB(171, 19, 19),
+	Cyan = Color3.fromRGB(29, 196, 222),
+	Grey = Color3.fromRGB(127, 127, 127),
+	Violet = Color3.fromRGB(124, 68, 207),
+	Pink = Color3.fromRGB(255, 130, 201),
+	Merigold = Color3.fromRGB(218, 168, 28),
+	Periwinkle = Color3.fromRGB(150, 156, 236),
+}
+
+const live_petals: { [number]: LivePetalInfo } = {}
+const petals_by_color: { [string]: number } = {}
+local total_petals_caught = 0
+local live_petal_count = 0
+
+const function resolve_petal_color3(color_name: string): Color3
+	const ptypes = Remotes.PetalTypes
+	if type(ptypes) == "table" then
+		const entry = ptypes[color_name]
+		if type(entry) == "table" and typeof(entry.Color) == "Color3" then
+			-- Slightly brighten pure-black petal swatch so it stays visible on dark UI cards
+			if color_name == "Black" then
+				return Color3.fromRGB(58, 60, 68)
+			end
+			return entry.Color
+		end
+	end
+	return PETAL_FALLBACK_COLORS[color_name] or Color3.fromRGB(255, 150, 210)
+end
 
 const function get_elapsed(): number
 	const now = os.clock()
@@ -1020,11 +1073,42 @@ const function OnStationEvent(payload: unknown, action: unknown)
 end
 
 const function OnLocalFX(fx_name: unknown, payload: unknown)
-	if paused or type(fx_name) ~= "string" then
+	if type(fx_name) ~= "string" then
 		return
 	end
 
 	const now = os.clock()
+
+	-- Track spawned petal ID -> Color even while paused so unpausing mid-fall still maps exact colors
+	if fx_name == "PluckedPetal" and type(payload) == "table" then
+		const p = payload :: any
+		const id = p.ID
+		if type(id) == "number" then
+			const col = if type(p.Color) == "string" and p.Color ~= "" then p.Color else "Unknown"
+			const dur = if type(p.Duration) == "number" and p.Duration > 0 then p.Duration else 2
+			if live_petals[id] == nil then
+				live_petal_count += 1
+			end
+			live_petals[id] = {
+				Color = col,
+				Expires = now + dur + 6,
+			}
+			if live_petal_count > 64 then
+				live_petal_count = 0
+				for pid, info in live_petals do
+					if now > info.Expires then
+						live_petals[pid] = nil
+					else
+						live_petal_count += 1
+					end
+				end
+			end
+		end
+	end
+
+	if paused then
+		return
+	end
 
 	if fx_name == "StarShowerGuide" then
 		star_shower_until = math.max(star_shower_until, now + 18)
@@ -1101,6 +1185,25 @@ const function OnLocalFX(fx_name: unknown, payload: unknown)
 	end
 
 	FireSignal(`fx:{fx_name}`, 1)
+end
+
+const function OnPetalCollected(petal_id: unknown)
+	local col = "Unknown"
+	if type(petal_id) == "number" then
+		const info = live_petals[petal_id]
+		if info then
+			col = info.Color
+			live_petals[petal_id] = nil
+			live_petal_count = math.max(0, live_petal_count - 1)
+		end
+	end
+
+	if paused then
+		return
+	end
+
+	total_petals_caught += 1
+	petals_by_color[col] = (petals_by_color[col] or 0) + 1
 end
 
 const function OnAlert(text: unknown)
@@ -1230,6 +1333,25 @@ const function GetSnapshot(): TrackerSnapshot
 		return a.Name < b.Name
 	end)
 
+	const petal_rows: { PetalTrackRow } = {}
+	for col, cnt in petals_by_color do
+		if cnt > 0 then
+			table.insert(petal_rows, {
+				Color = col,
+				Color3 = resolve_petal_color3(col),
+				Count = cnt,
+				RatePerHr = cnt / elapsed_hr,
+				SharePct = if total_petals_caught > 0 then (cnt / total_petals_caught) * 100 else 0,
+			})
+		end
+	end
+	table.sort(petal_rows, function(a: PetalTrackRow, b: PetalTrackRow): boolean
+		if a.Count ~= b.Count then
+			return a.Count > b.Count
+		end
+		return a.Color < b.Color
+	end)
+
 	return {
 		Paused = paused,
 		Elapsed = elapsed,
@@ -1246,6 +1368,9 @@ const function GetSnapshot(): TrackerSnapshot
 		Passives = p_rows,
 		TotalHiveComboTriggers = total_hc_triggers,
 		TotalPassiveTriggers = total_p_triggers,
+		TotalPetalsCaught = total_petals_caught,
+		PetalsPerHour = total_petals_caught / elapsed_hr,
+		PetalsByColor = petal_rows,
 	}
 end
 
@@ -1267,6 +1392,8 @@ const function Reset()
 	total_instant_honey = 0
 	total_converted_bag_honey = 0
 	total_direct_honey = 0
+	total_petals_caught = 0
+	table.clear(petals_by_color)
 
 	for _, c in active_hive_combos do
 		c.Triggers = 0
@@ -1374,6 +1501,22 @@ const function BuildTextReport(): string
 		end
 	end
 
+	table.insert(lines, "")
+	table.insert(
+		lines,
+		string.format("-- Petals Caught (Total: %d | Avg: %.1f/hr) --", snap.TotalPetalsCaught, snap.PetalsPerHour)
+	)
+	if #snap.PetalsByColor == 0 then
+		table.insert(lines, "(No petals caught yet)")
+	else
+		for _, pt in snap.PetalsByColor do
+			table.insert(
+				lines,
+				string.format("- %s: %d (%.1f/hr | %.1f%%)", pt.Color, pt.Count, pt.RatePerHr, pt.SharePct)
+			)
+		end
+	end
+
 	return table.concat(lines, "\n")
 end
 
@@ -1384,6 +1527,7 @@ return {
 	OnAbilityTokenEvent = OnAbilityTokenEvent,
 	OnStationEvent = OnStationEvent,
 	OnLocalFX = OnLocalFX,
+	OnPetalCollected = OnPetalCollected,
 	OnAlert = OnAlert,
 	SyncHiveCombos = SyncHiveCombos,
 	SyncExistingPassives = SyncExistingPassives,

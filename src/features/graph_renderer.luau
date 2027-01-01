@@ -69,6 +69,8 @@ export type GraphPayload = {
 	TopBees: { Types.HoneyRow }?,
 	HiveCombos: { Types.HiveComboRow }?,
 	Passives: { Types.PassiveComboRow }?,
+	TotalPetalsCaught: number?,
+	PetalsPerHour: number?,
 }
 
 const W = 1080
@@ -811,9 +813,19 @@ const function Render(payload: GraphPayload): string
 		end
 	end
 
-	-- Combo Triggers Card (Hive Combos + Passives)
+	-- Combo Triggers Card (Hive Combos + Passives + Petals)
 	PngCanvas.DrawCard(c, right_x, bot_y, right_w, bot_h)
-	PngCanvas.DrawText(c, right_x + 12, bot_y + 9, "COMBO TRIGGERS (HIVE & PASSIVES)", C.TEXT, 1)
+	PngCanvas.DrawText(c, right_x + 12, bot_y + 9, "COMBO TRIGGERS", C.TEXT, 1)
+	const g_petals = payload.TotalPetalsCaught or 0
+	const g_petals_hr = payload.PetalsPerHour or 0
+	PngCanvas.DrawTextRight(
+		c,
+		right_x + right_w - 12,
+		bot_y + 9,
+		string.format("PETALS: %d (%.0f/HR)", g_petals, g_petals_hr),
+		if g_petals > 0 then C.PINK else C.MUTED,
+		1
+	)
 
 	const hcs: { Types.HiveComboRow } = payload.HiveCombos or {}
 	const pss: { Types.PassiveComboRow } = payload.Passives or {}

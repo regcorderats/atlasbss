@@ -251,6 +251,7 @@ return {
 	HiveCombos = require(ReplicatedStorage.HiveCombos) :: any,
 	BuffsModule = require(ReplicatedStorage.Buffs) :: any,
 	NectarTypes = require(ReplicatedStorage.NectarTypes) :: any,
+	PetalTypes = require(ReplicatedStorage.PetalTypes) :: any,
 	PlayerAbilities = require(ReplicatedStorage.PlayerAbilities) :: any,
 	PassiveTileFolder = ReplicatedStorage.Gui.TileDisplay.PassiveTile :: Instance,
 

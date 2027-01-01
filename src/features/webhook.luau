@@ -462,6 +462,19 @@ const function format_combos_block(snap: Tracker.TrackerSnapshot): string
 		end
 	end
 
+	if #lines > 0 then
+		table.insert(lines, "")
+	end
+	table.insert(lines, string.format("Petals Caught: %d (%.1f/hr)", snap.TotalPetalsCaught, snap.PetalsPerHour))
+	if #snap.PetalsByColor > 0 then
+		const parts: { string } = {}
+		for i = 1, math.min(6, #snap.PetalsByColor) do
+			const pt = snap.PetalsByColor[i]
+			table.insert(parts, `{pt.Color}: {pt.Count}`)
+		end
+		table.insert(lines, `  {table.concat(parts, " | ")}`)
+	end
+
 	if #lines == 0 then
 		return "```\nNo active Hive Combos or Passives detected\n```"
 	end
@@ -682,6 +695,8 @@ const function send_status_update(url: string, is_test: boolean?): boolean
 			ShowCombos = StateConfig.webhook_combo_tracker ~= false,
 			HiveCombos = snap.HiveCombos,
 			Passives = snap.Passives,
+			TotalPetalsCaught = snap.TotalPetalsCaught,
+			PetalsPerHour = snap.PetalsPerHour,
 		}
 
 		-- Preload real original BSS 50x50 game icon PNGs (cached on disk after first fetch)
@@ -1088,6 +1103,8 @@ const function build_graph_payload(): GraphRenderer.GraphPayload
 		TopBees = snap.Bees,
 		HiveCombos = snap.HiveCombos,
 		Passives = snap.Passives,
+		TotalPetalsCaught = snap.TotalPetalsCaught,
+		PetalsPerHour = snap.PetalsPerHour,
 	}
 end
 

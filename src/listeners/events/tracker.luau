@@ -43,6 +43,12 @@ if station_ev and station_ev:IsA("RemoteEvent") then
 	Listeners.Add("tracker_stations", station_ev.OnClientEvent:Connect(Tracker.OnStationEvent))
 end
 
+-- Hook PetalCollected (exact caught petals counter + per-color breakdown)
+const petal_ev = Events:FindFirstChild("PetalCollected")
+if petal_ev and petal_ev:IsA("RemoteEvent") then
+	Listeners.Add("tracker_petals", petal_ev.OnClientEvent:Connect(Tracker.OnPetalCollected))
+end
+
 -- Hook ReceiveAlert (Explicit combo alert notifications)
 const alert_ev = Events:FindFirstChild("ReceiveAlert")
 if alert_ev and alert_ev:IsA("RemoteEvent") then
