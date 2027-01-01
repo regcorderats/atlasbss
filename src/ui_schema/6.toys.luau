@@ -145,6 +145,11 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 	UI.NavBar("Crafting", {
 		UI.Folder("Materials", {
 			UI.Switch("Auto Materials", "materials", false),
+			UI.Switch("Smart Use Material", "materials_smart", false, {
+				Indent = true,
+				ShowIf = { Id = "materials" },
+				Tooltip = "Only use Auto Materials while actively farming inside your selected Autofarm field (pauses at hive, in transit, and on other fields).",
+			}),
 			UI.Button("Configure Materials", "materials_open"),
 		}, { Enabled = true }),
 

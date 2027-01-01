@@ -20,7 +20,9 @@ for _, material in Materials.List do
 		UI.Slider(`Interval ({unit})`, prefix .. "_interval", material.Seconds or 1, 60, material.DefaultInterval, {
 			Scale = true,
 		}),
-		UI.Switch("Use After Interval", prefix .. "_after_interval", false),
+		UI.Switch("Use After Interval", prefix .. "_after_interval", false, {
+			Tooltip = "Uses this material automatically whenever the interval has elapsed.",
+		}),
 	}
 
 	if name == "Stinger" then
