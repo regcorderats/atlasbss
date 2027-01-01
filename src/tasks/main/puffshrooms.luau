@@ -35,9 +35,12 @@ const function get_best_puff(): (Instance?, Types.Puffshroom?)
 
 	const origin = State.Root.Position
 	const cur_field = FindField(origin) or State.FieldName
+	const committed = Puffshrooms.GetCommittedField()
 
-	local id: Instance?
-	local best: Types.Puffshroom?
+	local committed_id: Instance?
+	local committed_best: Types.Puffshroom?
+	local any_id: Instance?
+	local any_best: Types.Puffshroom?
 
 	for instance, data in Bucket do
 		if not instance.Parent then
@@ -45,13 +48,35 @@ const function get_best_puff(): (Instance?, Types.Puffshroom?)
 			continue
 		end
 
-		if Puffshrooms.IsAllowed(data) and (not best or Puffshrooms.IsBetter(data, best, cur_field, origin)) then
-			id = instance
-			best = data
+		if not Puffshrooms.IsAllowed(data) then
+			continue
+		end
+
+		if committed and data.Field == committed then
+			if not committed_best or Puffshrooms.IsBetter(data, committed_best, committed, origin) then
+				committed_id = instance
+				committed_best = data
+			end
+		end
+
+		if not any_best or Puffshrooms.IsBetter(data, any_best, cur_field, origin) then
+			any_id = instance
+			any_best = data
 		end
 	end
 
-	return id, best
+	-- Stay in the committed field until every allowed puffshroom in it is cleared
+	if committed_id and committed_best then
+		return committed_id, committed_best
+	end
+
+	if any_id and any_best then
+		Puffshrooms.SetCommittedField(any_best.Field)
+		return any_id, any_best
+	end
+
+	Puffshrooms.SetCommittedField(nil)
+	return nil, nil
 end
 
 const function get_spore_field(): string?
@@ -175,16 +200,11 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 	while instance.Parent and not Context.Cancelled and RunService.Heartbeat:Wait() do
 		const physical_field = FindField(State.Root.Position)
 
-		-- While still traveling to another field, re-check if a strictly better puffshroom is available
+		-- While still traveling to the committed field, only bail if this target disappeared/became invalid
+		-- (never jump away to another field just because a different puffshroom spawned elsewhere).
 		if physical_field ~= data.Field then
 			if not Puffshrooms.IsAllowed(data) then
 				Items.PuffshroomCurrent = nil
-				return
-			end
-
-			const better_inst, better_data = get_best_puff()
-			if better_inst and better_data and better_inst ~= instance then
-				Items.PuffshroomCurrent = better_inst
 				return
 			end
 		elseif get_distance(data.Pos) > 400 then
@@ -198,6 +218,9 @@ const function farm_puff(instance: Instance, data: Types.Puffshroom)
 	end
 
 	if Context.Cancelled then
+		if FindField(State.Root.Position) ~= data.Field then
+			Puffshrooms.SetCommittedField(nil)
+		end
 		return
 	end
 
@@ -214,6 +237,7 @@ Manager.Add("puffshrooms", function()
 	end
 
 	if not next(Bucket) and not next(Spores) then
+		Puffshrooms.SetCommittedField(nil)
 		Manager.EnabledTasks.puffshrooms = nil
 		return true
 	end
@@ -228,6 +252,8 @@ Manager.Add("puffshrooms", function()
 	if not data or not Puffshrooms.IsAllowed(data) then
 		current, data = get_best_puff()
 		Items.PuffshroomCurrent = current
+	else
+		Puffshrooms.SetCommittedField(data.Field)
 	end
 
 	if current and data then

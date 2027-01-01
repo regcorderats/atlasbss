@@ -284,5 +284,6 @@ return function()
 
 	Items.PuffshroomCurrent = nil
 	Items.PuffshroomLooting = nil
+	Puffshrooms.SetCommittedField(nil)
 	Manager.Cancel("puffshrooms", enabled, State.Task1, "Cancelled", true)
 end

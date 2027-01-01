@@ -1,5 +1,4 @@
 const Types = require("@s/types")
-const State = require("@s/state")
 const StateConfig = require("@s/core/config").State
 const StateQuests = require("@s/features/quests").State
 
@@ -18,6 +17,16 @@ const RARITIES: { [string]: number? } = {
 
 --2 hours + 5 minutes
 const BLESSING_REFRESH = 2 * 3600 + 5 * 60
+
+local committed_field: string? = nil
+
+const function GetCommittedField(): string?
+	return committed_field
+end
+
+const function SetCommittedField(field: string?)
+	committed_field = field
+end
 
 const function is_quest_field(field: string): boolean
 	if not (StateConfig.quest_enabled and StateConfig.quest_puffs) then
@@ -181,30 +190,14 @@ const function ShouldInterrupt(candidate: Types.Puffshroom, current: Types.Puffs
 	RefreshData(candidate)
 	RefreshData(current)
 
-	if candidate.Rarity ~= current.Rarity then
-		return candidate.Rarity > current.Rarity
+	-- Stay committed to the current field until all allowed puffshrooms in it are cleared;
+	-- never abandon this field mid-farm or mid-travel just because another field spawned a puffshroom.
+	if candidate.Field ~= current.Field then
+		return false
 	end
 
-	const prio_cand = IsPriorityField(candidate.Field)
-	const prio_cur = IsPriorityField(current.Field)
-	if prio_cand ~= prio_cur then
-		return prio_cand
-	end
-
-	const origin = State.Root.Position
-	const cur_field = FindField(origin)
-
-	-- If we haven't even arrived in current's field yet, freely switch to any strictly better puffshroom
-	if cur_field ~= current.Field then
-		return IsBetter(candidate, current, cur_field, origin)
-	end
-
-	-- Already in current's field: only interrupt mid-pop if High Level Priority is ON and candidate is >= +2 levels higher
-	if StateConfig.puffs_high_lvl_priority then
-		return GetLevel(candidate) >= GetLevel(current) + 2
-	end
-
-	return false
+	-- Already in the same field: only switch mid-pop if a higher-rarity puffshroom spawns right here
+	return candidate.Rarity > current.Rarity
 end
 
 return {
@@ -218,4 +211,6 @@ return {
 	IsAllowed = IsAllowed,
 	IsBetter = IsBetter,
 	ShouldInterrupt = ShouldInterrupt,
+	GetCommittedField = GetCommittedField,
+	SetCommittedField = SetCommittedField,
 }
