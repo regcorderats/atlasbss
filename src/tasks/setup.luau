@@ -69,12 +69,12 @@ require("@s/tasks/farm/falling/showers")
 require("@s/tasks/farm/red/precise")
 require("@s/tasks/farm/duped/duped_smiley")
 require("@s/tasks/farm/duped/duped_bear")
-require("@s/tasks/farm/particles/petals")
 require("@s/tasks/farm/duped/duped_tokens")
 require("@s/tasks/farm/falling/coconuts")
 require("@s/tasks/farm/particles/lobs")
 require("@s/tasks/farm/tokens/token_link")
 require("@s/tasks/farm/tokens/prio_token")
+require("@s/tasks/farm/particles/petals")
 require("@s/tasks/farm/plane/clouds")
 require("@s/tasks/farm/particles/blooms")
 require("@s/tasks/farm/plane/fuzz_bombs")
@@ -147,12 +147,12 @@ export type TaskName =
 	| "precise"
 	| "duped_smiley"
 	| "duped_bear"
-	| "petals"
 	| "duped_tokens"
 	| "coconuts"
 	| "lobs"
 	| "token_link"
 	| "prio_token"
+	| "petals"
 	| "clouds"
 	| "blooms"
 	| "fuzz_bombs"
