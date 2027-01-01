@@ -20,6 +20,7 @@ const StickerTypes = Remotes.StickerTypes
 const StickerFile = Remotes.StickerFile
 const BeequipFile = Remotes.BeequipFile
 const BeequipTypes = Remotes.BeequipTypes
+const EggTypes = Remotes.EggTypes
 const GetBuffTile = Remotes.GetBuffTile
 const GetPlanters = Remotes.GetPlanters
 const PlanterTypes = Remotes.PlanterTypes
@@ -28,40 +29,95 @@ const FindField = require("@s/movement/field").Find
 const Format = require("@s/utils/format")
 const FormatNum = Format.FormatNum
 const FormatTime = Format.FormatTime
+const GraphRenderer = require("@s/features/graph_renderer")
 
-const NECTAR_NAMES = { "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" }
+const NECTAR_META: { { Name: string, Emoji: string } } = {
+	{ Name = "Invigorating", Emoji = "🔥" },
+	{ Name = "Refreshing", Emoji = "💧" },
+	{ Name = "Motivating", Emoji = "🟣" },
+	{ Name = "Comforting", Emoji = "🔵" },
+	{ Name = "Satisfying", Emoji = "🌸" },
+}
+
+const NECTAR_RING_ORDER = { "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" }
 const NECTAR_MAX_DURATION = 86400
-const SPARK_BLOCKS = { "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█" }
 
-const TRACKED_ITEMS: { { Key: string, Label: string } } = {
-	{ Key = "Ticket", Label = "Tickets" },
-	{ Key = "Gumdrops", Label = "Gumdrops" },
-	{ Key = "Stinger", Label = "Stingers" },
-	{ Key = "Glue", Label = "Glue" },
-	{ Key = "Enzymes", Label = "Enzymes" },
-	{ Key = "Oil", Label = "Oil" },
-	{ Key = "Glitter", Label = "Glitter" },
-	{ Key = "FieldDice", Label = "Field Dice" },
-	{ Key = "SmoothDice", Label = "Smooth Dice" },
-	{ Key = "LoadedDice", Label = "Loaded Dice" },
-	{ Key = "RedExtract", Label = "Red Extract" },
-	{ Key = "BlueExtract", Label = "Blue Extract" },
-	{ Key = "TropicalDrink", Label = "Tropical Drink" },
-	{ Key = "PurplePotion", Label = "Purple Potion" },
-	{ Key = "SuperSmoothie", Label = "Super Smoothie" },
-	{ Key = "Turpentine", Label = "Turpentine" },
-	{ Key = "RoboPass", Label = "Robo Pass" },
-	{ Key = "GingerbreadBear", Label = "Gingerbread" },
-	{ Key = "Snowflake", Label = "Snowflakes" },
-	{ Key = "CloudVial", Label = "Cloud Vials" },
-	{ Key = "SoftWax", Label = "Soft Wax" },
-	{ Key = "HardWax", Label = "Hard Wax" },
-	{ Key = "CausticWax", Label = "Caustic Wax" },
-	{ Key = "SwirledWax", Label = "Swirled Wax" },
-	{ Key = "RedDrive", Label = "Red Drive" },
-	{ Key = "BlueDrive", Label = "Blue Drive" },
-	{ Key = "WhiteDrive", Label = "White Drive" },
-	{ Key = "GlitchedDrive", Label = "Glitched Drive" },
+const FIELD_EMOJI: { [string]: string } = {
+	["Sunflower Field"] = "🌻",
+	["Dandelion Field"] = "🌼",
+	["Mushroom Field"] = "🍄",
+	["Blue Flower Field"] = "💠",
+	["Clover Field"] = "🍀",
+	["Strawberry Field"] = "🍓",
+	["Spider Field"] = "🕸️",
+	["Bamboo Field"] = "🎋",
+	["Pineapple Patch"] = "🍍",
+	["Stump Field"] = "🪵",
+	["Cactus Field"] = "🌵",
+	["Pumpkin Patch"] = "🎃",
+	["Pine Tree Forest"] = "🌲",
+	["Rose Field"] = "🌹",
+	["Mountain Top Field"] = "⛰️",
+	["Pepper Patch"] = "🌶️",
+	["Coconut Field"] = "🥥",
+}
+
+const PLANTER_EMOJI: { [string]: string } = {
+	Paper = "📄",
+	Ticket = "🎫",
+	Plastic = "🪴",
+	Candy = "🍬",
+	["Red Clay"] = "🧱",
+	["Blue Clay"] = "🪣",
+	Tacky = "🍯",
+	Pesticide = "🧪",
+	["Heat-Treated"] = "🔥",
+	Hydroponic = "💧",
+	Petal = "🌸",
+	["Planter Of Plenty"] = "👑",
+	Festive = "🎄",
+}
+
+const RARE_ITEMS: { [string]: boolean? } = {
+	Ticket = true,
+	Gumdrops = true,
+	Stinger = true,
+	Glue = true,
+	Enzymes = true,
+	Oil = true,
+	Glitter = true,
+	MagicBean = true,
+	FieldDice = true,
+	SmoothDice = true,
+	LoadedDice = true,
+	RedExtract = true,
+	BlueExtract = true,
+	TropicalDrink = true,
+	PurplePotion = true,
+	SuperSmoothie = true,
+	Turpentine = true,
+	CloudVial = true,
+	SoftWax = true,
+	HardWax = true,
+	CausticWax = true,
+	SwirledWax = true,
+	MicroConverter = true,
+	HoneySuckle = true,
+	Whirligig = true,
+	JellyBeans = true,
+	MarshmallowBee = true,
+	FestiveBean = true,
+	RoboPass = true,
+	AntPass = true,
+	RedDrive = true,
+	BlueDrive = true,
+	WhiteDrive = true,
+	GlitchedDrive = true,
+	NightBell = true,
+	BoxOFrogs = true,
+	GingerbreadBear = true,
+	AgedGingerbreadBear = true,
+	Snowflake = true,
 }
 
 const BUG_MOBS: { [string]: boolean? } = {
@@ -87,6 +143,26 @@ const BOSS_MOBS: { [string]: boolean? } = {
 	Snowbear = true,
 }
 
+const BEAR_MORPH_BUFFS = {
+	"Brown Bear Morph",
+	"Black Bear Morph",
+	"Panda Bear Morph",
+	"Polar Bear Morph",
+	"Science Bear Morph",
+	"Mother Bear Morph",
+	"Gummy Morph",
+	"Gummy Bear Morph",
+}
+
+const PASSIVE_BUFFS = {
+	"Scorching Star Aura",
+	"Pop Star Aura",
+	"Gummy Star",
+	"Star Saw",
+	"Star Shower",
+	"Guiding Star",
+}
+
 const sticker_id_to_name: { [number]: string } = {}
 for name, def in StickerTypes do
 	if type(def.ID) == "number" then
@@ -107,6 +183,7 @@ const pollen_val = Player.CoreStats.Pollen
 const capacity_val = Player.CoreStats.Capacity
 
 local session_start = os.clock()
+local session_start_unix = os.time()
 local session_start_honey = honey_val.Value
 
 -- Watcher baselines
@@ -117,17 +194,25 @@ local seen_beequips: { [string]: boolean } = {}
 local last_dapper_update: number? = nil
 local last_item_counts: { [string]: number } = {}
 
--- Graph state (1 = Farming, 2 = Converting, 3 = Other)
+-- Graph telemetry (1 = Gather, 2 = Convert, 3 = Other)
+const SAMPLE_INTERVAL = 15
 local hour_start = os.time()
 local hour_start_honey = honey_val.Value
-local last_minute_honey = honey_val.Value
+local last_sample_honey = honey_val.Value
+local last_sample_clock = os.clock()
 local last_status = 3
 local last_status_ts = os.clock()
 local last_farm_tick = 0
 local last_convert_tick = 0
+
 local status_changes: { [string]: number } = { ["0"] = 3 }
-local status_durations = { [1] = 0, [2] = 0, [3] = 0 }
+local hour_durations = { [1] = 0, [2] = 0, [3] = 0 }
+local session_durations = { [1] = 0, [2] = 0, [3] = 0 }
+local hour_samples: { GraphRenderer.GraphSample } = {}
+local session_curve: { GraphRenderer.SessionPoint } = { { Time = session_start_unix, Honey = 0 } }
 local minute_gains: { number } = {}
+local last_minute_honey = honey_val.Value
+local last_minute_ts = os.clock()
 
 const function get_player_label(): string
 	return if StateConfig.anonymous then "Anonymous" else Player.Name
@@ -173,36 +258,88 @@ const function send_embeds(url: string, embeds: { { [string]: any } }, err_msg: 
 	return status == 200 or status == 204
 end
 
-const function get_bundle_beequip(info: any): string?
+const function send_png_embed(url: string, png_bytes: string, author_name: string, err_msg: string): boolean
+	if not is_valid_url(url) then
+		return false
+	end
+
+	const boundary = "----AtlasBSSGraphBoundary"
+	const payload_json = HttpService:JSONEncode({
+		username = "Atlas BSS",
+		avatar_url = GetUrl("icon.png"),
+		embeds = {
+			{
+				author = {
+					name = author_name,
+					icon_url = GetUrl("icon.png"),
+				},
+				color = 0x1C1E23,
+				image = {
+					url = "attachment://graph.png",
+				},
+				timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+			},
+		},
+	})
+
+	const form_body = `--{boundary}\r\n`
+		.. `Content-Disposition: form-data; name="payload_json"\r\n`
+		.. `Content-Type: application/json\r\n\r\n`
+		.. payload_json
+		.. `\r\n--{boundary}\r\n`
+		.. `Content-Disposition: form-data; name="file[0]"; filename="graph.png"\r\n`
+		.. `Content-Type: image/png\r\n\r\n`
+		.. png_bytes
+		.. `\r\n--{boundary}--\r\n`
+
+	const _, status = HttpRequest({
+		Method = "POST",
+		Url = url,
+		Headers = { ["Content-Type"] = `multipart/form-data; boundary={boundary}` },
+		Body = form_body,
+	}, err_msg)
+
+	return status == 200 or status == 204
+end
+
+const function get_bundle_beequip_info(info: any): (string?, number?)
 	const packs = info and info.Packs
 	if type(packs) ~= "table" then
-		return nil
+		return nil, nil
 	end
 
 	for _, pack in packs do
 		if pack.Category == "Beequip" then
-			return if pack.File then pack.File.T else pack.Type
+			const file = pack.File
+			const raw_type = if file then file.T else pack.Type
+			const def = if raw_type then BeequipTypes[raw_type] else nil
+			const display = if def and def.DisplayName then def.DisplayName else raw_type
+			const q = if file and type(file.Q) == "number" then file.Q else nil
+			const potential = if q then math.floor(q * 50 + 0.5) / 10 else nil
+			return display, potential
 		end
 	end
-	return nil
+	return nil, nil
 end
 
 const function format_dapper_shop(): (string, number?)
-	const now = workspace:GetServerTimeNow()
 	const lines: { string } = {}
 	local next_update: number? = nil
 
-	for slot = 1, 5 do
+	for slot = 1, 6 do
 		const bundle = `Dapper Bundle {slot}`
 		const info = CyclingShopTools.GetBundleInfo(bundle)
 		if info then
 			if type(info.NextUpdate) == "number" then
 				next_update = info.NextUpdate
 			end
-			const bq = get_bundle_beequip(info) or "Unknown"
-			const bought = (info.CycleCount or 0) >= (info.CycleLimit or 1)
-			const state_tag = if bought then "Bought" else "Available"
-			table.insert(lines, `{slot}. {bq} ({state_tag})`)
+			const bq_name, potential = get_bundle_beequip_info(info)
+			if bq_name then
+				const bought = (info.CycleCount or 0) >= (info.CycleLimit or 1)
+				const icon = if bought then "✅" else "🔹"
+				const pot_str = if potential then string.format(" - %.1f potential", potential) else ""
+				table.insert(lines, `{icon} {bq_name}{pot_str}`)
+			end
 		end
 	end
 
@@ -210,94 +347,116 @@ const function format_dapper_shop(): (string, number?)
 		return "Shop data not loaded yet", next_update
 	end
 
-	if next_update and next_update > now then
-		table.insert(lines, `Restock in: {FormatTime(next_update - now)}`)
+	if next_update and next_update > 0 then
+		table.insert(lines, 1, `Resets in <t:{math.floor(next_update)}:R>`)
 	end
 
 	return table.concat(lines, "\n"), next_update
 end
 
-const function build_status_embed(): { [string]: any }
+const function classify_item(key: string): (string, string)
+	const def: any = (EggTypes :: any)[key]
+	const label = if def and type(def.DisplayName) == "string" then def.DisplayName else key
+
+	if def then
+		if def.TrueEgg or def.Transform then
+			return "Eggs", label
+		end
+		if def.TreatValue then
+			return "Treats", label
+		end
+	end
+
+	if RARE_ITEMS[key] then
+		return "Rares", label
+	end
+
+	return "Others", label
+end
+
+type ItemDiff = { Name: string, Diff: number }
+
+const function format_item_changes(eggs: { [string]: number? }, update_baseline: boolean): string?
+	const groups: { [string]: { ItemDiff } } = {
+		Eggs = {},
+		Treats = {},
+		Rares = {},
+		Others = {},
+	}
+
+	const keys: { [string]: boolean } = {}
+	for k in eggs do
+		keys[k] = true
+	end
+	for k in last_item_counts do
+		keys[k] = true
+	end
+
+	local any_change = false
+	for key in keys do
+		const cur = eggs[key] or 0
+		const prev = last_item_counts[key]
+		if update_baseline then
+			last_item_counts[key] = cur
+		end
+
+		if prev ~= nil and cur ~= prev then
+			const diff = cur - prev
+			const cat, label = classify_item(key)
+			table.insert(groups[cat], { Name = label, Diff = diff })
+			any_change = true
+		end
+	end
+
+	if not any_change then
+		return nil
+	end
+
+	const sections: { string } = {}
+	for _, cat in { "Eggs", "Treats", "Rares", "Others" } do
+		const list = groups[cat]
+		if #list > 0 then
+			table.sort(list, function(a: ItemDiff, b: ItemDiff): boolean
+				return a.Name < b.Name
+			end)
+			const lines: { string } = { `{cat}:` }
+			for _, row in list do
+				table.insert(lines, `{row.Name}: {row.Diff}`)
+			end
+			table.insert(sections, table.concat(lines, "\n"))
+		end
+	end
+
+	return "```\n" .. truncate(table.concat(sections, "\n\n"), 980) .. "\n```"
+end
+
+-- Clean, compact Atlas v1.2 "Honey Update" layout
+const function build_status_embed(is_test: boolean?): { [string]: any }
 	const data = Remotes.Cache()
+	const now = workspace:GetServerTimeNow()
 	const elapsed = math.max(1, os.clock() - session_start)
 	const cur_honey = honey_val.Value
 	const gained = math.max(0, cur_honey - session_start_honey)
 	const per_hour = gained / elapsed * 3600
 
-	const cap = math.max(1, capacity_val.Value)
-	const pol = pollen_val.Value
-	const bag_pct = math.floor(pol / cap * 1000) / 10
-
-	const task_name = if State.Task1 then State.Task1.Name else "Idle"
-	const field_name = State.FieldName or "None"
-
-	const summary_lines = {
-		`Player: **{get_player_label()}**`,
-		`Uptime: **{FormatTime(elapsed)}**`,
-		`Honey: **{FormatNum(cur_honey)}** (+{FormatNum(gained)})`,
-		`Honey/hr: **{FormatNum(per_hour)}**`,
-		`Pollen: **{FormatNum(pol)} / {FormatNum(cap)}** ({bag_pct}%)`,
-		`Field / Task: **{field_name}** ({task_name})`,
-	}
-
-	const activity: { string } = {}
-	if Stats.Planters > 0 then
-		table.insert(activity, `Planters: {Stats.Planters}`)
-	end
-	if Stats.Bugs > 0 then
-		table.insert(activity, `Bugs: {Stats.Bugs}`)
-	end
-	if Stats.Bosses > 0 then
-		table.insert(activity, `Bosses: {Stats.Bosses}`)
-	end
-	if Stats.Vicious > 0 then
-		table.insert(activity, `Vicious: {Stats.Vicious}`)
-	end
-	if Stats.Windy > 0 then
-		table.insert(activity, `Windy: {Stats.Windy}`)
-	end
-	if #activity > 0 then
-		table.insert(summary_lines, `Session: {table.concat(activity, " | ")}`)
-	end
-
 	const fields: { { name: string, value: string, inline: boolean } } = {
-		{
-			name = "Overview",
-			value = table.concat(summary_lines, "\n"),
-			inline = false,
-		},
+		{ name = "Honey Per Hour:", value = FormatNum(per_hour), inline = true },
+		{ name = "Session Honey:", value = FormatNum(gained), inline = true },
+		{ name = "Uptime:", value = FormatTime(elapsed), inline = true },
 	}
-
-	if StateConfig.webhook_balloon then
-		const balloon = data.HiveBalloon
-		const balloon_pol = if balloon then balloon.Pollen or 0 else 0
-		const blessing = GetBuffTile("Balloon Blessing")
-		local bless_str = "None"
-		if blessing then
-			const rem = math.max(0, blessing.TimerStart + blessing.TimerDur - workspace:GetServerTimeNow())
-			bless_str = `x{blessing.Combo or 1} ({FormatTime(rem)})`
-		end
-
-		table.insert(fields, {
-			name = "Hive Balloon",
-			value = `Pollen: **{FormatNum(balloon_pol)}**\nBlessing: **{bless_str}**`,
-			inline = true,
-		})
-	end
 
 	if StateConfig.webhook_nectars then
-		const now = workspace:GetServerTimeNow()
 		const n_lines: { string } = {}
-		for _, nectar in NECTAR_NAMES do
-			const tile = GetBuffTile(`{nectar} Nectar`)
+		for _, meta in NECTAR_META do
+			const tile = GetBuffTile(`{meta.Name} Nectar`)
 			const rem = if tile then math.max(0, tile.TimerStart + tile.TimerDur - now) else 0
-			const pct = math.min(100, math.floor(rem / NECTAR_MAX_DURATION * 100 + 0.5))
-			table.insert(n_lines, `{nectar}: **{pct}%** ({FormatTime(rem)})`)
+			if rem > 0 then
+				table.insert(n_lines, `{meta.Emoji} {FormatTime(rem)}`)
+			end
 		end
-
 		table.insert(fields, {
-			name = "Nectars",
-			value = table.concat(n_lines, "\n"),
+			name = "Nectars:",
+			value = if #n_lines > 0 then table.concat(n_lines, "\n") else "None",
 			inline = true,
 		})
 	end
@@ -308,18 +467,17 @@ const function build_status_embed(): { [string]: any }
 		for i = 1, 3 do
 			const planter = planters[i]
 			if planter then
-				const ptype = PlanterTypes[planter.Type]
-				const pname = if ptype and ptype.DisplayName then ptype.DisplayName else planter.Type
-				const field = FindField(planter.Pos) or "Unknown Field"
-				const pct = math.floor((planter.GrowthPercent or 0) * 1000) / 10
-				table.insert(p_lines, `{pname}: {string.format("%.1f", pct)}% ({field})`)
+				const field = FindField(planter.Pos) or ""
+				const f_icon = FIELD_EMOJI[field] or "🌱"
+				const p_icon = PLANTER_EMOJI[planter.Type] or "🪴"
+				const pct = math.floor((planter.GrowthPercent or 0) * 100 + 0.5)
+				table.insert(p_lines, `{f_icon} {p_icon} {pct}%`)
 			end
 		end
-
 		table.insert(fields, {
-			name = "Planters",
-			value = if #p_lines > 0 then table.concat(p_lines, "\n") else "No active planters",
-			inline = false,
+			name = "Planters:",
+			value = if #p_lines > 0 then table.concat(p_lines, "\n") else "None",
+			inline = true,
 		})
 	end
 
@@ -328,59 +486,53 @@ const function build_status_embed(): { [string]: any }
 		const white = DigitalBeeConstants.GetDriveEnhancementCount(data, "WhiteDrive")
 		const blue = DigitalBeeConstants.GetDriveEnhancementCount(data, "BlueDrive")
 		const glitched = DigitalBeeConstants.GetDriveEnhancementCount(data, "GlitchedDrive")
-		const total = red + white + blue + glitched
-		const max_total = DigitalBeeConstants.MAX_DRIVE_ENHANCEMENTS or 500
-		const max_each = DigitalBeeConstants.MAX_DRIVES_PER_TYPE or 500
-
-		const inv_r = data.Eggs.RedDrive or 0
-		const inv_w = data.Eggs.WhiteDrive or 0
-		const inv_b = data.Eggs.BlueDrive or 0
-		const inv_g = data.Eggs.GlitchedDrive or 0
-
 		table.insert(fields, {
-			name = `Digital Bee Drives ({total}/{max_total})`,
+			name = "Drives:",
 			value = table.concat({
-				`Red: **{red}/{max_each}** (Inv: {inv_r})`,
-				`Blue: **{blue}/{max_each}** (Inv: {inv_b})`,
-				`White: **{white}/{max_each}** (Inv: {inv_w})`,
-				`Glitched: **{glitched}/{max_each}** (Inv: {inv_g})`,
+				`🔴 x{red}`,
+				`⚪ x{white}`,
+				`🔵 x{blue}`,
+				`🌈 x{glitched}`,
 			}, "\n"),
 			inline = true,
 		})
 	end
 
+	if StateConfig.webhook_balloon then
+		const balloon = data.HiveBalloon
+		const balloon_pol = if balloon then balloon.Pollen or 0 else 0
+		const blessing = GetBuffTile("Balloon Blessing")
+		if balloon_pol > 0 or blessing then
+			const bless_str = if blessing then `x{blessing.Combo or 1}` else "None"
+			table.insert(fields, {
+				name = "Hive Balloon:",
+				value = `🎈 {FormatNum(balloon_pol)} ({bless_str})`,
+				inline = false,
+			})
+		end
+	end
+
 	if StateConfig.webhook_dappershop then
 		const shop_text = format_dapper_shop()
 		table.insert(fields, {
-			name = "Dapper Bear Shop",
+			name = "Dapper Shop:",
 			value = truncate(shop_text, 1000),
-			inline = true,
+			inline = false,
 		})
 	end
 
 	if StateConfig.webhook_items then
-		const eggs = data.Eggs
-		const i_lines: { string } = {}
-		for _, item in TRACKED_ITEMS do
-			const cur = eggs[item.Key] or 0
-			const prev = last_item_counts[item.Key]
-			last_item_counts[item.Key] = cur
-
-			if cur > 0 or (prev and prev ~= cur) then
-				if prev and cur ~= prev then
-					const diff = cur - prev
-					const sign = if diff > 0 then "+" else ""
-					table.insert(i_lines, `{item.Label}: **{FormatNum(cur)}** ({sign}{FormatNum(diff)})`)
-				else
-					table.insert(i_lines, `{item.Label}: **{FormatNum(cur)}**`)
-				end
-			end
-		end
-
-		if #i_lines > 0 then
+		const items_block = format_item_changes(data.Eggs, not is_test)
+		if items_block then
 			table.insert(fields, {
-				name = "Items",
-				value = truncate(table.concat(i_lines, " | "), 1000),
+				name = "Items:",
+				value = items_block,
+				inline = false,
+			})
+		elseif is_test then
+			table.insert(fields, {
+				name = "Items:",
+				value = "```\nNo item changes since session start\n```",
 				inline = false,
 			})
 		end
@@ -391,7 +543,7 @@ const function build_status_embed(): { [string]: any }
 		if #lines > 0 then
 			const joined = truncate(table.concat(lines, "\n"), 980)
 			table.insert(fields, {
-				name = "Console",
+				name = "Console:",
 				value = "```\n" .. joined .. "\n```",
 				inline = false,
 			})
@@ -400,12 +552,11 @@ const function build_status_embed(): { [string]: any }
 
 	return {
 		author = {
-			name = `Atlas BSS Status - {executor_name()}`,
+			name = `Honey Update - {executor_name()}`,
 			icon_url = GetUrl("icon.png"),
 		},
-		color = 0x3B82F6,
+		color = 0x2B2D31,
 		fields = fields,
-		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 	}
 end
 
@@ -486,6 +637,7 @@ const function init_watchers()
 	table.clear(seen_quests)
 	table.clear(seen_stickers)
 	table.clear(seen_beequips)
+	table.clear(last_item_counts)
 
 	if data.Quests and type(data.Quests.Completed) == "table" then
 		for _, qname in data.Quests.Completed do
@@ -504,9 +656,10 @@ const function init_watchers()
 		last_dapper_update = info.NextUpdate
 	end
 
-	const eggs = data.Eggs
-	for _, item in TRACKED_ITEMS do
-		last_item_counts[item.Key] = eggs[item.Key] or 0
+	for key, count in data.Eggs do
+		if type(count) == "number" then
+			last_item_counts[key] = count
+		end
 	end
 
 	watcher_ready = true
@@ -581,12 +734,11 @@ const function poll_watchers()
 				const def = BeequipTypes[bq_type]
 				const display = if def and def.DisplayName then def.DisplayName else bq_type
 				const quality = file:GetQuality() or 0.5
-				const stars = math.floor(quality / 0.2 + 0.5)
-				const star_str = string.rep("★", stars) .. string.rep("☆", math.max(0, 5 - stars))
+				const pot = math.floor(quality * 50 + 0.5) / 10
 				const waxes = file:GetWaxUseCount() or 0
 				table.insert(
 					gained_lines,
-					string.format("**%s** %s (%.2f/5 | %d waxes)", display, star_str, quality * 5, waxes)
+					string.format("🔹 **%s** - %.1f potential (%d waxes)", display, pot, waxes)
 				)
 			end
 		end
@@ -609,7 +761,7 @@ const function poll_watchers()
 			last_dapper_update = next_update
 			send_embeds(url, {
 				{
-					author = { name = `Dapper Bear Shop Restocked`, icon_url = GetUrl("icon.png") },
+					author = { name = "Dapper Bear Shop Restocked", icon_url = GetUrl("icon.png") },
 					description = truncate(shop_text, 1800),
 					color = 0x14B8A6,
 					timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
@@ -624,7 +776,8 @@ end
 const function flush_status_time()
 	const now = os.clock()
 	const dt = math.max(0, now - last_status_ts)
-	status_durations[last_status] = (status_durations[last_status] or 0) + dt
+	hour_durations[last_status] = (hour_durations[last_status] or 0) + dt
+	session_durations[last_status] = (session_durations[last_status] or 0) + dt
 	last_status_ts = now
 end
 
@@ -657,97 +810,138 @@ const function MarkMain()
 	end
 end
 
-const function build_sparkline(samples: { number }): string
-	if #samples == 0 then
-		return "No samples collected yet"
-	end
-
-	const buckets: { number } = {}
-	const bucket_size = math.max(1, math.ceil(#samples / 12))
-	local max_val = 0
-
-	for i = 1, #samples, bucket_size do
-		local sum = 0
-		for j = i, math.min(#samples, i + bucket_size - 1) do
-			sum += samples[j]
-		end
-		table.insert(buckets, sum)
-		if sum > max_val then
-			max_val = sum
-		end
-	end
-
-	if max_val <= 0 then
-		return string.rep(SPARK_BLOCKS[1], #buckets)
-	end
-
-	const chars = table.create(#buckets)
-	for i, val in buckets do
-		const idx = math.clamp(math.floor(val / max_val * (#SPARK_BLOCKS - 1) + 1.5), 1, #SPARK_BLOCKS)
-		chars[i] = SPARK_BLOCKS[idx]
-	end
-	return table.concat(chars)
+const function get_buff_combo(name: string): number
+	const tile = GetBuffTile(name)
+	return if tile then (tile.Combo or 1) else 0
 end
 
-const function build_graph_embed(is_test: boolean): { [string]: any }
+const function any_buff_active(names: { string }): boolean
+	for _, n in names do
+		if GetBuffTile(n) then
+			return true
+		end
+	end
+	return false
+end
+
+const function capture_sample(): GraphRenderer.GraphSample
+	const now_clock = os.clock()
+	const dt = math.max(1, now_clock - last_sample_clock)
+	const cur_honey = honey_val.Value
+	const delta_honey = math.max(0, cur_honey - last_sample_honey)
+	last_sample_honey = cur_honey
+	last_sample_clock = now_clock
+
+	const cap = math.max(1, capacity_val.Value)
+	const bag_pct = math.clamp(pollen_val.Value / cap * 100, 0, 100)
+
+	const heat = get_buff_combo("Flame Heat")
+	const bloat = get_buff_combo("Bubble Bloat")
+	const heat_or_bloat = if heat > 0 then math.clamp(heat, 0, 100) else math.clamp(bloat / 6 * 100, 0, 100)
+
+	return {
+		Time = os.time(),
+		HoneyPerSec = delta_honey / dt,
+		CumHoney = math.max(0, cur_honey - hour_start_honey),
+		BagPct = bag_pct,
+		State = last_status,
+		RedBoost = math.clamp(get_buff_combo("Red Boost"), 0, 10),
+		BlueBoost = math.clamp(get_buff_combo("Blue Boost"), 0, 10),
+		Precision = math.clamp(get_buff_combo("Precision"), 0, 10),
+		Haste = math.clamp(get_buff_combo("Haste"), 0, 10),
+		Focus = math.clamp(get_buff_combo("Focus"), 0, 10),
+		FlameOrBloat = heat_or_bloat,
+		Melody = GetBuffTile("Melody") ~= nil,
+		BabyLove = GetBuffTile("Baby Love") ~= nil,
+		BearMorph = any_buff_active(BEAR_MORPH_BUFFS),
+		Passive = any_buff_active(PASSIVE_BUFFS),
+	}
+end
+
+const function build_graph_payload(): GraphRenderer.GraphPayload
 	flush_status_time()
-	const elapsed = math.max(1, os.time() - hour_start)
-	const gained = math.max(0, honey_val.Value - hour_start_honey)
-	const rate_hr = gained / elapsed * 3600
+	const now_unix = os.time()
+	const server_now = workspace:GetServerTimeNow()
+	const session_elapsed = math.max(1, os.clock() - session_start)
+	const cur_honey = honey_val.Value
+	const session_gained = math.max(0, cur_honey - session_start_honey)
+	const hour_gained = math.max(0, cur_honey - hour_start_honey)
+	const hour_avg = session_gained / session_elapsed * 3600
 
-	const total_t = math.max(1, status_durations[1] + status_durations[2] + status_durations[3])
-	const farm_pct = math.floor(status_durations[1] / total_t * 1000) / 10
-	const conv_pct = math.floor(status_durations[2] / total_t * 1000) / 10
-	const other_pct = math.max(0, math.floor((100 - farm_pct - conv_pct) * 10) / 10)
+	const samples_copy: { GraphRenderer.GraphSample } = table.clone(hour_samples)
+	if #samples_copy == 0 then
+		table.insert(samples_copy, capture_sample())
+	end
 
-	local peak_min = 0
-	for _, g in minute_gains do
-		if g > peak_min then
-			peak_min = g
+	const nectars: { number } = {}
+	for i, name in NECTAR_RING_ORDER do
+		const tile = GetBuffTile(`{name} Nectar`)
+		const rem = if tile then math.max(0, tile.TimerStart + tile.TimerDur - server_now) else 0
+		nectars[i] = math.min(100, math.floor(rem / NECTAR_MAX_DURATION * 100 + 0.5))
+	end
+
+	const planters_list: { GraphRenderer.PlanterSummary } = {}
+	const planters = GetPlanters()
+	for i = 1, 3 do
+		const pl = planters[i]
+		if pl then
+			const ptype = PlanterTypes[pl.Type]
+			const pname = if ptype and ptype.DisplayName then ptype.DisplayName else pl.Type
+			const field = FindField(pl.Pos) or "Unknown"
+			const pct = math.floor((pl.GrowthPercent or 0) * 1000) / 10
+			table.insert(planters_list, { Name = pname, Field = field, Pct = pct })
 		end
 	end
 
-	const avg_min = if #minute_gains > 0 then gained / #minute_gains else 0
-	const spark = build_sparkline(minute_gains)
+	const bloat_tile = GetBuffTile("Bubble Bloat")
+	const bloat_val = if bloat_tile then (bloat_tile.Combo or 1) else 0
+
+	const scurve_copy: { GraphRenderer.SessionPoint } = table.clone(session_curve)
+	table.insert(scurve_copy, { Time = now_unix, Honey = session_gained })
 
 	return {
-		author = {
-			name = `{if is_test then "Graph Test" else "Hourly Honey Graph"} - {get_player_label()}`,
-			icon_url = GetUrl("icon.png"),
+		PlayerName = get_player_label(),
+		WindowStart = hour_start,
+		WindowEnd = math.max(hour_start + 60, now_unix),
+		HourEarned = hour_gained,
+		HourAvg = hour_avg,
+		HourDurations = { hour_durations[1], hour_durations[2], hour_durations[3] },
+		CurrentHoney = cur_honey,
+		SessionHoney = session_gained,
+		SessionTime = session_elapsed,
+		SessionDurations = { session_durations[1], session_durations[2], session_durations[3] },
+		Samples = samples_copy,
+		SessionCurve = scurve_copy,
+		Nectars = nectars,
+		BuffSummary = {
+			WealthClock = get_buff_combo("Wealth Clock"),
+			BalloonBlessing = get_buff_combo("Balloon Blessing"),
+			BubbleBloat = bloat_val,
+			Precision = get_buff_combo("Precision"),
+			PuffBlessing = get_buff_combo("Puffshroom Blessing"),
 		},
-		color = 0x6366F1,
-		fields = {
-			{
-				name = "Hourly Honey",
-				value = table.concat({
-					`Gained: **{FormatNum(gained)}** ({FormatTime(elapsed)})`,
-					`Projected/hr: **{FormatNum(rate_hr)}**`,
-					`Avg/min: **{FormatNum(avg_min)}** | Peak/min: **{FormatNum(peak_min)}**`,
-				}, "\n"),
-				inline = false,
-			},
-			{
-				name = "Activity Breakdown",
-				value = `Farming: **{farm_pct}%** | Converting: **{conv_pct}%** | Other: **{other_pct}%**`,
-				inline = false,
-			},
-			{
-				name = `Honey Trend ({#minute_gains} min)`,
-				value = "`" .. spark .. "`",
-				inline = false,
-			},
+		Planters = planters_list,
+		Stats = {
+			Bosses = Stats.Bosses,
+			Vicious = Stats.Vicious,
+			Bugs = Stats.Bugs,
+			Planters = Stats.Planters,
+			Windy = Stats.Windy,
 		},
-		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
 	}
 end
 
 const function reset_graph_hour()
 	hour_start = os.time()
 	hour_start_honey = honey_val.Value
+	last_sample_honey = honey_val.Value
+	last_sample_clock = os.clock()
 	last_minute_honey = honey_val.Value
+	last_minute_ts = os.clock()
 	last_status_ts = os.clock()
 	status_changes = { ["0"] = last_status }
-	status_durations = { [1] = 0, [2] = 0, [3] = 0 }
+	hour_durations = { [1] = 0, [2] = 0, [3] = 0 }
+	table.clear(hour_samples)
 	table.clear(minute_gains)
 end
 
@@ -756,6 +950,9 @@ const function send_hourly_graph()
 	if not StateConfig.webhook_graph or not is_valid_url(url) then
 		return
 	end
+
+	const png = GraphRenderer.Render(build_graph_payload())
+	send_png_embed(url, png, `Hourly Report - {get_player_label()}`, "Failed to send hourly graph:")
 
 	if StateConfig.enable_websocket then
 		Websocket.Send({
@@ -769,7 +966,6 @@ const function send_hourly_graph()
 		})
 	end
 
-	send_embeds(url, { build_graph_embed(false) }, "Failed to send hourly graph:")
 	reset_graph_hour()
 end
 
@@ -799,8 +995,12 @@ const function SendTest()
 		return
 	end
 
+	if not watcher_ready then
+		init_watchers()
+	end
+
 	task.spawn(function()
-		const ok = send_embeds(url, { build_status_embed() }, "Failed to send test webhook:")
+		const ok = send_embeds(url, { build_status_embed(true) }, "Failed to send test webhook:")
 		if ok then
 			notify("Webhook", "Test webhook sent successfully", { Type = "success" })
 		else
@@ -819,9 +1019,10 @@ const function SendGraphTest()
 	end
 
 	task.spawn(function()
-		const ok = send_embeds(url, { build_graph_embed(true) }, "Failed to send test graph:")
+		const png = GraphRenderer.Render(build_graph_payload())
+		const ok = send_png_embed(url, png, `Graph Test - {get_player_label()}`, "Failed to send test graph:")
 		if ok then
-			notify("Graph Webhook", "Test graph sent successfully", { Type = "success" })
+			notify("Graph Webhook", "Test graph PNG sent successfully", { Type = "success" })
 		else
 			notify("Graph Webhook", "Failed to send test graph (check Console)", { Type = "error" })
 		end
@@ -834,7 +1035,9 @@ const function Refresh()
 	Tasks.Cancel("webhook_graph")
 
 	if StateConfig.webhook and is_valid_url(StateConfig.webhook_url) then
-		init_watchers()
+		if not watcher_ready then
+			init_watchers()
+		end
 
 		Tasks.Add("webhook", function()
 			while State.Active and StateConfig.webhook do
@@ -846,64 +1049,97 @@ const function Refresh()
 				end
 
 				if is_valid_url(StateConfig.webhook_url) then
-					send_embeds(StateConfig.webhook_url, { build_status_embed() }, "Failed to send webhook:")
+					send_embeds(StateConfig.webhook_url, { build_status_embed(false) }, "Failed to send webhook:")
 				end
 			end
 		end)
 
 		Tasks.Add("webhook_watch", function()
 			while State.Active and StateConfig.webhook do
-				task.wait(5)
-				if State.Active and StateConfig.webhook then
-					pcall(poll_watchers)
+				task.wait(10)
+				if not State.Active or not StateConfig.webhook then
+					break
 				end
+				poll_watchers()
 			end
 		end)
 	end
 
-	if StateConfig.webhook_graph and is_valid_url(StateConfig.webhook_graph_url) then
-		reset_graph_hour()
-
+	if StateConfig.webhook_graph or StateConfig.dashboard then
 		Tasks.Add("webhook_graph", function()
-			while State.Active and StateConfig.webhook_graph do
-				task.wait(60)
-				if not State.Active or not StateConfig.webhook_graph then
+			while State.Active and (StateConfig.webhook_graph or StateConfig.dashboard) do
+				task.wait(SAMPLE_INTERVAL)
+				if not State.Active then
 					break
 				end
 
-				const cur = honey_val.Value
-				const delta = math.max(0, cur - last_minute_honey)
-				last_minute_honey = cur
-				table.insert(minute_gains, delta)
-				flush_status_time()
+				table.insert(hour_samples, capture_sample())
+
+				const now_c = os.clock()
+				if now_c - last_minute_ts >= 60 then
+					last_minute_ts = now_c
+					const cur = honey_val.Value
+					table.insert(minute_gains, math.max(0, cur - last_minute_honey))
+					last_minute_honey = cur
+					table.insert(session_curve, {
+						Time = os.time(),
+						Honey = math.max(0, cur - session_start_honey),
+					})
+					if #session_curve > 360 then
+						table.remove(session_curve, 1)
+					end
+				end
 
 				if os.time() - hour_start >= 3600 then
-					pcall(send_hourly_graph)
+					send_hourly_graph()
 				end
 			end
 		end)
 	end
 end
 
-Config.Subscribe("reset_stats", function()
-	session_start = os.clock()
-	session_start_honey = honey_val.Value
-	Stats.Planters = 0
-	Stats.Bugs = 0
-	Stats.Bosses = 0
-	Stats.Windy = 0
-	Stats.Vicious = 0
-	reset_graph_hour()
-end)
+const function SendDisconnect(reason: string?)
+	if not StateConfig.webhook_disconnect or not is_valid_url(StateConfig.webhook_url) then
+		return
+	end
+
+	const ping = StateConfig.webhook_disconnect_id
+	const content = if type(ping) == "string" and ping ~= "" then `<@{ping}>` else nil
+
+	const body = HttpService:JSONEncode({
+		username = "Atlas BSS",
+		avatar_url = GetUrl("icon.png"),
+		content = content,
+		embeds = {
+			{
+				author = {
+					name = `Disconnected - {get_player_label()}`,
+					icon_url = GetUrl("icon.png"),
+				},
+				description = reason or "Lost connection to Roblox server",
+				color = 0xEF4444,
+				timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+			},
+		},
+	})
+
+	HttpRequest({
+		Method = "POST",
+		Url = StateConfig.webhook_url,
+		Headers = { ["Content-Type"] = "application/json" },
+		Body = body,
+	}, "Failed to send disconnect webhook:")
+end
 
 return {
 	Stats = Stats,
-	RecordKill = RecordKill,
-	RecordPlanter = RecordPlanter,
 	MarkFarming = MarkFarming,
 	MarkConverting = MarkConverting,
 	MarkMain = MarkMain,
+	RecordKill = RecordKill,
+	RecordPlanter = RecordPlanter,
 	SendTest = SendTest,
 	SendGraphTest = SendGraphTest,
+	SendDisconnect = SendDisconnect,
 	Refresh = Refresh,
 }

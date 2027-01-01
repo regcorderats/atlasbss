@@ -206,11 +206,6 @@ const function on_event(name: string, t: unknown): ...unknown
 		}
 
 		CogSaws[cog_saw] = true
-		const t1 = State.Task1
-
-		if State.Status == "farm" and t1 and t1.Name == "rbc" then
-			Context.Cancelled2 = true
-		end
 	elseif name == "FallingCoconut" then
 		const data = t :: Types.CoconutEventData
 		const radius = data.Radius
@@ -291,7 +286,7 @@ const function on_event(name: string, t: unknown): ...unknown
 					EnabledTasks.precise = true
 					EnabledTasks.precise_avoid = true
 					EnabledTasks.precise_maintain = true
-					CancelTask2("precise_avoid")
+					CancelTask2("precise_maintain")
 				end
 			end
 
