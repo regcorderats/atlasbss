@@ -198,12 +198,15 @@ const function fight_rbc_mob(context: Types.Context, bucket_key: string, label: 
 		end
 
 		if bucket_key == "CogTurret" then
+			-- Cogturret AggroDist is 28 studs: stay inside 25 studs so bees keep continuous DPS
 			context.Origin = pos
-			context.Range = 42
+			context.Range = 25
 		else
-			-- Never glue onto Cogmowers: let bees fight across the field while we skip combat tokens and dodge freely
-			context.Origin = nil
-			context.Range = nil
+			-- Keep bees inside Cogmower's 28-stud AggroDist while skipping combat tokens & dodging freely
+			context.Origin = pos
+			context.Range = 26
+			context.CogAggro = true
+			context.CogAggroPos = pos
 			context.NoFarm = true
 			context.HasteOnly = true
 			context.IgnoreTokenLink = true

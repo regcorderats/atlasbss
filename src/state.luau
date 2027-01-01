@@ -64,6 +64,10 @@ export type Context = {
 	--puffs
 	OneSprinkler: boolean?,
 
+	--combat / rbc
+	CogAggro: boolean?,
+	CogAggroPos: Vector3?,
+
 	--tokens
 	IgnorePrioBuff: boolean?,
 	IgnoreHeight: boolean?,

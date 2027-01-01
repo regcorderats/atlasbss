@@ -123,7 +123,11 @@ Manager.Add("prio_token", function(context)
 					const dz = pos.Z - start_pos.Z
 					const distance = dx * dx + dz * dz
 
-					if nearestd and distance >= nearestd or context.Avoid and Hit(context.Avoid, start_pos, pos) then
+					if
+						nearestd and distance >= nearestd
+						or context.Origin and context.Range and not CheckRange(pos, context.Origin, context.Range)
+						or context.Avoid and Hit(context.Avoid, start_pos, pos)
+					then
 						continue
 					end
 

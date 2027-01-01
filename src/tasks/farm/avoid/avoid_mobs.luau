@@ -27,18 +27,33 @@ const APHID_AVOID_RADIUS = 12
 const APHID_JUMP_DIST_SQ = 12 * 12
 
 const COGMOWER_RANGE_SQ = 78 * 78
-const COGMOWER_BODY_RADIUS = 19
-const COGMOWER_CORRIDOR_RADIUS = 15.5
-const COGMOWER_SWEEP_TIME = 1.0
-const COGMOWER_DANGER_DIST = 19
-const COGMOWER_SAFE_EXIT_DIST = 23
-const COGMOWER_JUMP_DIST = 13.5
-const COGMOWER_SWARM_DIST = 34
-const COGTURRET_AVOID_RADIUS = 13
-const COGSAW_AVOID_RADIUS = 10.5
+const COGMOWER_SWEEP_TIME = 0.85
+const COGMOWER_SWARM_DIST = 32
+const COGTURRET_AVOID_RADIUS = 11
+const COGSAW_AVOID_RADIUS = 9.5
 const FIELD_INSET = 5
 const GRID_STEPS = 9
 const GLIDE_EVADE_SPEED = 70
+
+-- BSS Cogmower / Cogturret AggroDist = 28 studs, AttackRadius = 4.25 studs.
+-- Keep active combat evasion inside the 15-26 stud sweet spot so bees never drop aggro.
+const COGMOWER_AGGRO_MIN = 15.0
+const COGMOWER_AGGRO_IDEAL = 20.5
+const COGMOWER_AGGRO_MAX = 26.0
+const COGMOWER_REENGAGE_DIST = 25.5
+const COGMOWER_REENGAGE_STOP = 22.5
+
+const COMBAT_BODY_RADIUS = 13.5
+const COMBAT_CORRIDOR_RADIUS = 11.5
+const COMBAT_DANGER_DIST = 13.5
+const COMBAT_SAFE_EXIT_DIST = 16.0
+const COMBAT_JUMP_DIST = 10.5
+
+const ROAM_BODY_RADIUS = 16.0
+const ROAM_CORRIDOR_RADIUS = 13.5
+const ROAM_DANGER_DIST = 16.0
+const ROAM_SAFE_EXIT_DIST = 19.5
+const ROAM_JUMP_DIST = 12.0
 
 type MobProfile = {
 	read Pattern: string,
@@ -615,12 +630,50 @@ const function get_evade_bounds(player_pos: Vector3): Glide.EvadeBounds?
 	}
 end
 
+const function pick_aggro_cog(cogs: { CogThreat }, player_pos: Vector3, preferred_pos: Vector3?): CogThreat?
+	if #cogs == 0 then
+		return nil
+	end
+
+	if preferred_pos then
+		local best_pref: CogThreat? = nil
+		local best_pref_d = 24
+		for _, c in cogs do
+			const d = horiz_dist(c.Pos, preferred_pos)
+			if d < best_pref_d then
+				best_pref_d = d
+				best_pref = c
+			end
+		end
+		if best_pref then
+			return best_pref
+		end
+	end
+
+	local nearest: CogThreat = cogs[1]
+	local nearest_d = horiz_dist(player_pos, nearest.Pos)
+	for i = 2, #cogs do
+		const d = horiz_dist(player_pos, cogs[i].Pos)
+		if d < nearest_d then
+			nearest_d = d
+			nearest = cogs[i]
+		end
+	end
+	return nearest
+end
+
 const function assess_cog_danger(
 	pos: Vector3,
 	cogs: { CogThreat },
 	saws: { SawHazard },
-	bounds: Glide.EvadeBounds?
+	bounds: Glide.EvadeBounds?,
+	keep_aggro: boolean
 ): (boolean, boolean, number, boolean)
+	const danger_dist = if keep_aggro then COMBAT_DANGER_DIST else ROAM_DANGER_DIST
+	const safe_exit_dist = if keep_aggro then COMBAT_SAFE_EXIT_DIST else ROAM_SAFE_EXIT_DIST
+	const corridor_r = if keep_aggro then COMBAT_CORRIDOR_RADIUS else ROAM_CORRIDOR_RADIUS
+	const jump_dist = if keep_aggro then COMBAT_JUMP_DIST else ROAM_JUMP_DIST
+
 	local in_entry = false
 	local in_exit = false
 	local min_dist = math.huge
@@ -638,14 +691,14 @@ const function assess_cog_danger(
 			min_dist = d
 		end
 
-		if d <= COGMOWER_DANGER_DIST then
+		if d <= danger_dist then
 			in_entry = true
 			in_exit = true
-		elseif d <= COGMOWER_SAFE_EXIT_DIST then
+		elseif d <= safe_exit_dist then
 			in_exit = true
 		end
 
-		if d <= COGMOWER_JUMP_DIST then
+		if d <= jump_dist then
 			imminent = true
 		end
 
@@ -663,14 +716,14 @@ const function assess_cog_danger(
 				const mz = rz - vz * t_cpa
 				const miss = math.sqrt(mx * mx + mz * mz)
 
-				if t_cpa <= 0.85 and miss < COGMOWER_CORRIDOR_RADIUS then
+				if t_cpa <= 0.75 and miss < corridor_r then
 					in_entry = true
 					in_exit = true
-				elseif t_cpa <= 0.95 and miss < COGMOWER_CORRIDOR_RADIUS + 2.5 then
+				elseif t_cpa <= 0.85 and miss < corridor_r + 2.0 then
 					in_exit = true
 				end
 
-				if t_cpa <= 0.42 and miss < 12.5 then
+				if t_cpa <= 0.36 and miss < jump_dist then
 					imminent = true
 				end
 			end
@@ -683,7 +736,7 @@ const function assess_cog_danger(
 			in_entry = true
 			in_exit = true
 			imminent = true
-		elseif sd < saw.Radius + 2.5 then
+		elseif sd < saw.Radius + 2.0 then
 			in_exit = true
 		end
 	end
@@ -699,8 +752,14 @@ const function find_best_cog_safe_point(
 	others: { StaticHazard },
 	bounds: Glide.EvadeBounds,
 	move_speed: number,
-	allow_vault: boolean
+	allow_vault: boolean,
+	keep_aggro: boolean,
+	aggro_cog: CogThreat?
 ): (Vector3, number, number)
+	const body_r = if keep_aggro then COMBAT_BODY_RADIUS else ROAM_BODY_RADIUS
+	const corridor_r = if keep_aggro then COMBAT_CORRIDOR_RADIUS else ROAM_CORRIDOR_RADIUS
+	const path_r = if keep_aggro then 11.5 else 13.5
+
 	const min_x, max_x = bounds.MinX, bounds.MaxX
 	const min_z, max_z = bounds.MinZ, bounds.MaxZ
 	const span_x = max_x - min_x
@@ -722,56 +781,65 @@ const function find_best_cog_safe_point(
 			const move_vec = Vector3.new(px - player_pos.X, 0, pz - player_pos.Z)
 			const move_dist = move_vec.Magnitude
 			const move_unit = if move_dist > 0.5 then move_vec / move_dist else Vector3.zero
-			const t_arrive = math.clamp(move_dist / eff_speed, 0.12, 1.1)
+			const t_arrive = math.clamp(move_dist / eff_speed, 0.12, 0.95)
 
 			local min_margin = math.huge
 			local overlap_penalty = 0
 			local path_penalty = 0
+			local has_secondary_aggro = false
 
 			for _, c in cogs do
 				const d_now = horiz_dist(cand, c.Pos)
-				const m_now = d_now - COGMOWER_BODY_RADIUS
+				const m_now = d_now - body_r
 				if m_now < min_margin then
 					min_margin = m_now
 				end
 				if m_now < 0 then
-					overlap_penalty += -m_now * 58
+					overlap_penalty += -m_now * 62
 				end
 
+				local d_fut = d_now
 				if c.Speed > 2 then
 					const d_sweep = point_seg_dist(cand, c.Pos, c.SweepEnd)
-					const m_sweep = d_sweep - COGMOWER_CORRIDOR_RADIUS
+					const m_sweep = d_sweep - corridor_r
 					if m_sweep < min_margin then
 						min_margin = m_sweep
 					end
 					if m_sweep < 0 then
-						overlap_penalty += -m_sweep * 52
+						overlap_penalty += -m_sweep * 55
 					end
 
 					const fut_dist = math.min(c.Speed * t_arrive, c.MaxTravel)
 					const fut_pos = Vector3.new(c.Pos.X + c.Dir.X * fut_dist, c.Pos.Y, c.Pos.Z + c.Dir.Z * fut_dist)
-					const d_fut = horiz_dist(cand, fut_pos)
-					const m_fut = d_fut - (COGMOWER_BODY_RADIUS - 0.5)
+					d_fut = horiz_dist(cand, fut_pos)
+					const m_fut = d_fut - (body_r - 0.5)
 					if m_fut < min_margin then
 						min_margin = m_fut
 					end
 					if m_fut < 0 then
-						overlap_penalty += -m_fut * 55
+						overlap_penalty += -m_fut * 58
 					end
 
 					-- Strongly discourage running in the same direction along a Cogmower's mowing lane
 					if not allow_vault and move_unit.Magnitude > 0.5 then
 						const same_dir = move_unit:Dot(c.Dir)
-						if same_dir > 0.55 and d_sweep < COGMOWER_CORRIDOR_RADIUS + 4 then
-							path_penalty += same_dir * 160
+						if same_dir > 0.55 and d_sweep < corridor_r + 3.5 then
+							path_penalty += same_dir * 165
 						end
+					end
+				end
+
+				if keep_aggro and c ~= aggro_cog then
+					const eff_d = math.max(d_now, d_fut)
+					if eff_d >= COGMOWER_AGGRO_MIN and eff_d <= COGMOWER_AGGRO_MAX then
+						has_secondary_aggro = true
 					end
 				end
 
 				const seg_now = point_seg_dist(c.Pos, player_pos, cand)
 				local min_seg = seg_now
 				if c.Speed > 2 then
-					const mid_dist = math.min(c.Speed * 0.30, c.MaxTravel)
+					const mid_dist = math.min(c.Speed * 0.28, c.MaxTravel)
 					const mid_pos = Vector3.new(c.Pos.X + c.Dir.X * mid_dist, c.Pos.Y, c.Pos.Z + c.Dir.Z * mid_dist)
 					const seg_mid = point_seg_dist(mid_pos, player_pos, cand)
 					if seg_mid < min_seg then
@@ -782,12 +850,12 @@ const function find_best_cog_safe_point(
 				const start_d = horiz_dist(player_pos, c.Pos)
 				if allow_vault then
 					-- Glider vaults 6-14 studs above ground blades; only lightly guard immediate takeoff clip
-					if start_d >= 11 and min_seg < 9 then
-						path_penalty += (9 - min_seg) * 3.5
+					if start_d >= 9.5 and min_seg < 8 then
+						path_penalty += (8 - min_seg) * 3.5
 					end
 				else
-					if start_d >= 10 and min_seg < 14.5 then
-						path_penalty += (14.5 - min_seg) * 36
+					if start_d >= 8.5 and min_seg < path_r then
+						path_penalty += (path_r - min_seg) * 36
 					end
 				end
 			end
@@ -837,14 +905,41 @@ const function find_best_cog_safe_point(
 				end
 			end
 
-			local score = math.min(min_margin, 20) * 3.8 - overlap_penalty - path_penalty
+			const margin_cap = if keep_aggro then 14 else 18
+			local score = math.min(min_margin, margin_cap) * 3.5 - overlap_penalty - path_penalty
+
+			-- Keep bees inside Cogmower's 28-stud AggroDist whenever safely possible (safety always dominates)
+			if keep_aggro and aggro_cog then
+				const d_now = horiz_dist(cand, aggro_cog.Pos)
+				local d_fut = d_now
+				if aggro_cog.Speed > 2 then
+					const fut_dist = math.min(aggro_cog.Speed * t_arrive, aggro_cog.MaxTravel)
+					const fut_pos = Vector3.new(
+						aggro_cog.Pos.X + aggro_cog.Dir.X * fut_dist,
+						aggro_cog.Pos.Y,
+						aggro_cog.Pos.Z + aggro_cog.Dir.Z * fut_dist
+					)
+					d_fut = horiz_dist(cand, fut_pos)
+				end
+				const d_aggro = math.max(d_now, d_fut)
+
+				if d_aggro >= COGMOWER_AGGRO_MIN and d_aggro <= COGMOWER_AGGRO_MAX then
+					score += 54 - math.abs(d_aggro - COGMOWER_AGGRO_IDEAL) * 1.4
+				elseif d_aggro > COGMOWER_AGGRO_MAX then
+					score -= (d_aggro - COGMOWER_AGGRO_MAX) * 6.5
+					if has_secondary_aggro then
+						score += 22
+					end
+				end
+			end
 
 			-- Anti-corner preference: stay away from tight field edges so multiple Cogmowers cannot trap us
 			const edge_dist = math.min(px - min_x, max_x - px, pz - min_z, max_z - pz)
-			score += math.min(edge_dist, 12) * 0.75
+			score += math.min(edge_dist, 12) * 0.65
 
 			if allow_vault then
-				score -= math.abs(move_dist - 32) * 0.12
+				const ideal_vault = if keep_aggro then 24 else 30
+				score -= math.abs(move_dist - ideal_vault) * 0.14
 			else
 				score -= move_dist * 0.35
 			end
@@ -863,11 +958,17 @@ end
 local last_jump = 0
 local next_glide_try = 0
 
-const function evade_cogmowers(context: Types.Context, bounds: Glide.EvadeBounds): boolean
+const function evade_cogmowers(
+	context: Types.Context,
+	bounds: Glide.EvadeBounds,
+	keep_aggro: boolean,
+	preferred_pos: Vector3?
+): boolean
 	const character = State.Character
 	const humanoid = State.Humanoid
 	const root = State.Root
-	const deadline = os.clock() + 2.2
+	const deadline = os.clock() + 2.0
+	const jump_dist = if keep_aggro then COMBAT_JUMP_DIST else ROAM_JUMP_DIST
 
 	local next_recalc = 0
 	local ground_pos = root.Position
@@ -891,41 +992,65 @@ const function evade_cogmowers(context: Types.Context, bounds: Glide.EvadeBounds
 			break
 		end
 
-		const in_entry, in_exit, min_cog_dist, imminent = assess_cog_danger(pos, cogs, saws, bounds)
+		const in_entry, in_exit, min_cog_dist, imminent = assess_cog_danger(pos, cogs, saws, bounds, keep_aggro)
 		if not in_exit then
 			break
 		end
 
-		if now >= next_recalc or horiz_dist(pos, ground_pos) < 3 then
+		const aggro_cog = if keep_aggro then pick_aggro_cog(cogs, pos, preferred_pos) else nil
+
+		if now >= next_recalc or horiz_dist(pos, ground_pos) < 2.5 then
 			const others = collect_other_field_hazards(pos, bounds.GroundY, bounds.Field)
-			ground_pos, ground_score =
-				find_best_cog_safe_point(pos, cogs, turrets, saws, others, bounds, humanoid.WalkSpeed, false)
+			ground_pos, ground_score = find_best_cog_safe_point(
+				pos,
+				cogs,
+				turrets,
+				saws,
+				others,
+				bounds,
+				humanoid.WalkSpeed,
+				false,
+				keep_aggro,
+				aggro_cog
+			)
 			if Glide.CanEvade() then
-				glide_pos, glide_score, glide_margin =
-					find_best_cog_safe_point(pos, cogs, turrets, saws, others, bounds, GLIDE_EVADE_SPEED, true)
+				glide_pos, glide_score, glide_margin = find_best_cog_safe_point(
+					pos,
+					cogs,
+					turrets,
+					saws,
+					others,
+					bounds,
+					GLIDE_EVADE_SPEED,
+					true,
+					keep_aggro,
+					aggro_cog
+				)
 			end
 			next_recalc = now + 0.08
 		end
 
 		-- If no point can clear the wider exit hysteresis (e.g. heavy swarm), stop once safe at best pocket
-		if not in_entry and horiz_dist(pos, ground_pos) < 3.5 then
+		if not in_entry and horiz_dist(pos, ground_pos) < 3.0 then
 			break
 		end
 
 		const already_airborne = Walk.InAir(character, humanoid) or humanoid.FloorMaterial == Enum.Material.Air
-		if Glide.CanEvade() and now >= next_glide_try and glide_margin >= 2 then
+		if Glide.CanEvade() and now >= next_glide_try and glide_margin >= 1.5 then
 			const glide_dist = horiz_dist(pos, glide_pos)
 			const want_air_glide = already_airborne
-				and (humanoid.WalkSpeed < 64 or glide_score > ground_score + 55 or min_cog_dist < 17)
-			const want_vault_glide = glide_score > ground_score + 150
-			const want_urgent_glide = (imminent or min_cog_dist < 16) and humanoid.WalkSpeed < 56 and glide_dist >= 18
+				and (humanoid.WalkSpeed < 64 or glide_score > ground_score + 45 or min_cog_dist < jump_dist + 3)
+			const want_vault_glide = glide_score > ground_score + 135
+			const want_urgent_glide = (imminent or min_cog_dist < jump_dist + 2.5)
+				and humanoid.WalkSpeed < 56
+				and glide_dist >= 16
 
-			if glide_dist >= 16 and glide_dist <= 72 and (want_air_glide or want_vault_glide or want_urgent_glide) then
+			if glide_dist >= 14 and glide_dist <= 65 and (want_air_glide or want_vault_glide or want_urgent_glide) then
 				next_glide_try = now + 0.55
 				const g_res = Glide.GlideEvade(glide_pos, bounds, function(cur_pos: Vector3): boolean
 					const tnow = os.clock()
 					const tc, _, ts = collect_cog_threats(cur_pos, bounds.GroundY, bounds.Field, tnow)
-					const d_entry = assess_cog_danger(cur_pos, tc, ts, bounds)
+					const d_entry = assess_cog_danger(cur_pos, tc, ts, bounds, keep_aggro)
 					return d_entry
 				end, function(cur_pos: Vector3): Vector3?
 					const tnow = os.clock()
@@ -934,8 +1059,19 @@ const function evade_cogmowers(context: Types.Context, bounds: Glide.EvadeBounds
 						return nil
 					end
 					const tothers = collect_other_field_hazards(cur_pos, bounds.GroundY, bounds.Field)
-					const best_p, _, best_m =
-						find_best_cog_safe_point(cur_pos, tc, tt, ts, tothers, bounds, GLIDE_EVADE_SPEED, true)
+					const taggro = if keep_aggro then pick_aggro_cog(tc, cur_pos, preferred_pos) else nil
+					const best_p, _, best_m = find_best_cog_safe_point(
+						cur_pos,
+						tc,
+						tt,
+						ts,
+						tothers,
+						bounds,
+						GLIDE_EVADE_SPEED,
+						true,
+						keep_aggro,
+						taggro
+					)
 					return if best_m >= 0 then best_p else nil
 				end)
 
@@ -948,11 +1084,7 @@ const function evade_cogmowers(context: Types.Context, bounds: Glide.EvadeBounds
 			end
 		end
 
-		if
-			not already_airborne
-			and (min_cog_dist <= COGMOWER_JUMP_DIST or imminent)
-			and now - last_jump >= JUMP_DEBOUNCE
-		then
+		if not already_airborne and (min_cog_dist <= jump_dist or imminent) and now - last_jump >= JUMP_DEBOUNCE then
 			const hum_state = humanoid:GetState()
 			if hum_state == Enum.HumanoidStateType.Running or hum_state == Enum.HumanoidStateType.RunningNoPhysics then
 				last_jump = now
@@ -966,6 +1098,77 @@ const function evade_cogmowers(context: Types.Context, bounds: Glide.EvadeBounds
 			humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
 		else
 			humanoid:Move(Vector3.zero, false)
+		end
+
+		PreRender:Wait()
+	end
+
+	humanoid:Move(Vector3.zero, false)
+	return not context.Cancelled
+end
+
+-- Safely step back into the 15-26 stud AggroDist sweet spot when bees drop aggro on a fleeing Cogmower
+const function reengage_cogmower(context: Types.Context, bounds: Glide.EvadeBounds, preferred_pos: Vector3?): boolean
+	const humanoid = State.Humanoid
+	const root = State.Root
+	const deadline = os.clock() + 1.1
+	local next_recalc = 0
+	local target_pos = root.Position
+
+	while
+		State.Active
+		and StateConfig.autofarm
+		and StateConfig.avoid_mobs
+		and humanoid.Health > 0
+		and not context.Cancelled
+		and os.clock() < deadline
+	do
+		const now = os.clock()
+		const pos = root.Position
+		const cogs, turrets, saws = collect_cog_threats(pos, bounds.GroundY, bounds.Field, now)
+		const aggro_cog = pick_aggro_cog(cogs, pos, preferred_pos)
+		if not aggro_cog then
+			break
+		end
+
+		const in_entry = assess_cog_danger(pos, cogs, saws, bounds, true)
+		if in_entry then
+			return evade_cogmowers(context, bounds, true, aggro_cog.Pos)
+		end
+
+		const cur_dist = horiz_dist(pos, aggro_cog.Pos)
+		if cur_dist <= COGMOWER_REENGAGE_STOP then
+			break
+		end
+
+		if now >= next_recalc or horiz_dist(pos, target_pos) < 2.5 then
+			const others = collect_other_field_hazards(pos, bounds.GroundY, bounds.Field)
+			local margin: number
+			target_pos, _, margin = find_best_cog_safe_point(
+				pos,
+				cogs,
+				turrets,
+				saws,
+				others,
+				bounds,
+				humanoid.WalkSpeed,
+				false,
+				true,
+				aggro_cog
+			)
+			-- If every closer point is blocked by swarming Cogmowers, wait safely instead of diving in
+			if margin < 0 or horiz_dist(target_pos, aggro_cog.Pos) >= cur_dist - 1.5 then
+				break
+			end
+			next_recalc = now + 0.12
+		end
+
+		const dx = target_pos.X - pos.X
+		const dz = target_pos.Z - pos.Z
+		if dx * dx + dz * dz > 1 then
+			humanoid:Move(Vector3.new(dx, 0, dz).Unit, false)
+		else
+			break
 		end
 
 		PreRender:Wait()
@@ -998,8 +1201,11 @@ Listeners.Add(
 		if StateConfig.avoid_mobs and has_any_cog_threat() then
 			const cogs, _, saws = collect_cog_threats(player_pos, ground_y, State.FieldName, now)
 			if #cogs > 0 or #saws > 0 then
+				const keep_aggro = State.Context.CogAggro == true
+				const jump_dist = if keep_aggro then COMBAT_JUMP_DIST else ROAM_JUMP_DIST
 				const bounds = get_evade_bounds(player_pos)
-				const in_entry, _, min_cog_dist, imminent = assess_cog_danger(player_pos, cogs, saws, bounds)
+				const in_entry, _, min_cog_dist, imminent =
+					assess_cog_danger(player_pos, cogs, saws, bounds, keep_aggro)
 				if in_entry then
 					const t2 = State.Task2
 					if t2 and t2.Name ~= "avoid_mobs" then
@@ -1007,7 +1213,7 @@ Listeners.Add(
 					end
 
 					if
-						(min_cog_dist <= COGMOWER_JUMP_DIST or imminent)
+						(min_cog_dist <= jump_dist or imminent)
 						and now - last_jump >= JUMP_DEBOUNCE
 						and not Walk.InAir(character, humanoid)
 					then
@@ -1069,14 +1275,26 @@ Manager.Add("avoid_mobs", function(context)
 
 	if has_cogs then
 		const cogs, turrets, saws = collect_cog_threats(player_pos, ground_y, field, now)
-		if #cogs > 0 or #saws > 0 then
-			const bounds = get_evade_bounds(player_pos)
-			const in_entry = assess_cog_danger(player_pos, cogs, saws, bounds)
-			if in_entry and bounds then
-				evade_cogmowers(context, bounds)
+		const keep_aggro = context.CogAggro == true
+		const preferred_pos = context.CogAggroPos
+		const aggro_cog = if keep_aggro then pick_aggro_cog(cogs, player_pos, preferred_pos) else nil
+		const bounds = get_evade_bounds(player_pos)
+
+		if (#cogs > 0 or #saws > 0) and bounds then
+			const in_entry = assess_cog_danger(player_pos, cogs, saws, bounds, keep_aggro)
+			if in_entry then
+				evade_cogmowers(context, bounds, keep_aggro, if aggro_cog then aggro_cog.Pos else preferred_pos)
+				return false
+			end
+
+			if keep_aggro and aggro_cog and horiz_dist(player_pos, aggro_cog.Pos) > COGMOWER_REENGAGE_DIST then
+				reengage_cogmower(context, bounds, aggro_cog.Pos)
 				return false
 			end
 		end
+
+		const body_r = if keep_aggro then COMBAT_BODY_RADIUS + 0.5 else ROAM_BODY_RADIUS + 0.5
+		const corridor_r = if keep_aggro then COMBAT_CORRIDOR_RADIUS else ROAM_CORRIDOR_RADIUS
 
 		local close_cogs = 0
 		for _, c in cogs do
@@ -1090,29 +1308,26 @@ Manager.Add("avoid_mobs", function(context)
 			const map = avoid or {}
 			avoid = map
 			if c.Part then
-				map[c.Part] = COGMOWER_BODY_RADIUS + 1
+				map[c.Part] = body_r
 			else
-				map[c.Pos] = COGMOWER_BODY_RADIUS + 1
+				map[c.Pos] = body_r
 			end
 
 			-- Add predictive forward-sweep spheres so tokens/flowers along a Cogmower's path are skipped
 			if c.Speed > 2 then
 				const y_lvl = ground_y + 2
-				const s1 = math.min(9, c.MaxTravel)
+				const s1 = math.min(7, c.MaxTravel)
 				if s1 >= 4 then
-					map[Vector3.new(c.Pos.X + c.Dir.X * s1, y_lvl, c.Pos.Z + c.Dir.Z * s1)] = COGMOWER_CORRIDOR_RADIUS
-						+ 2.5
+					map[Vector3.new(c.Pos.X + c.Dir.X * s1, y_lvl, c.Pos.Z + c.Dir.Z * s1)] = corridor_r + 1.0
 				end
-				const s2 = math.min(18, c.MaxTravel)
-				if s2 >= 12 then
-					map[Vector3.new(c.Pos.X + c.Dir.X * s2, y_lvl, c.Pos.Z + c.Dir.Z * s2)] = COGMOWER_CORRIDOR_RADIUS
-						+ 0.5
+				const s2 = math.min(14, c.MaxTravel)
+				if s2 >= 10 then
+					map[Vector3.new(c.Pos.X + c.Dir.X * s2, y_lvl, c.Pos.Z + c.Dir.Z * s2)] = corridor_r
 				end
-				if c.Speed >= 26 then
-					const s3 = math.min(27, c.MaxTravel)
-					if s3 >= 21 then
-						map[Vector3.new(c.Pos.X + c.Dir.X * s3, y_lvl, c.Pos.Z + c.Dir.Z * s3)] = COGMOWER_CORRIDOR_RADIUS
-							- 1.5
+				if not keep_aggro and c.Speed >= 26 then
+					const s3 = math.min(22, c.MaxTravel)
+					if s3 >= 17 then
+						map[Vector3.new(c.Pos.X + c.Dir.X * s3, y_lvl, c.Pos.Z + c.Dir.Z * s3)] = corridor_r - 1.5
 					end
 				end
 			end
@@ -1147,8 +1362,12 @@ Manager.Add("avoid_mobs", function(context)
 			context.SkipFlower = true
 		end
 
-		-- Never stay glued to a tight Cogmower origin when Cogmowers are roaming the field
-		if #cogs > 0 then
+		-- In combat mode, keep Origin/Range locked to 26 studs of live Cogmower so safe Haste never drops aggro.
+		-- In roaming/pollen mode, allow full field freedom.
+		if keep_aggro and aggro_cog then
+			context.Origin = aggro_cog.Pos
+			context.Range = COGMOWER_AGGRO_MAX
+		elseif #cogs > 0 then
 			context.Origin = nil
 			context.Range = nil
 		end

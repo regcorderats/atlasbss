@@ -1205,7 +1205,7 @@ const function GlideEvade(
 				or proj_z > bounds.MaxZ + 2
 			const out_of_field = FindField(pos) ~= bounds.Field
 			const reached = horiz <= coast + 2.5 or offset:Dot(direction) <= 1
-			const clear_enough = is_still_in_danger ~= nil and not is_still_in_danger(pos) and horiz <= coast + 8
+			const clear_enough = is_still_in_danger ~= nil and not is_still_in_danger(pos) and horiz <= coast + 4.5
 
 			closing = closing or reached or near_edge or out_of_field or clear_enough
 			if closing then
