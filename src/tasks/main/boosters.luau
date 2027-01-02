@@ -2,6 +2,7 @@ const Types = require("@s/types")
 const Manager = require("@s/core/manager")
 const Listeners = require("@s/core/listeners")
 const State = require("@s/state")
+const Items = require("@s/listeners/state").Items
 
 const Config = require("@s/core/config")
 const StateConfig = Config.State
@@ -34,6 +35,7 @@ type PendingSmartRoll = {
 	BeforeStacks: number,
 	BeforeStart: number,
 	SentAt: number,
+	PrevAlertTime: number,
 }
 
 const SMART_DICE_NORMAL_ORDER: { DiceName } = { "Field Dice", "Smooth Dice", "Loaded Dice" }
@@ -71,14 +73,22 @@ const DICE_EGG_KEYS: { [string]: string } = {
 }
 
 const DICE_COOLDOWNS: { [string]: number } = {
-	["Field Dice"] = 1.4,
-	["Smooth Dice"] = 2.4,
-	["Loaded Dice"] = 2.4,
+	["Field Dice"] = 1.35,
+	["Smooth Dice"] = 2.35,
+	["Loaded Dice"] = 2.35,
+}
+
+-- Max wait for ServerBuffEvent / ReceiveAlert before declaring a roll missed on high-latency links
+const DICE_RESULT_TIMEOUT: { [string]: number } = {
+	["Field Dice"] = 2.4,
+	["Smooth Dice"] = 3.0,
+	["Loaded Dice"] = 3.0,
 }
 
 local next_wake = 0
 local next_watch = 0
 local smart_busy = false
+local smart_hit_cooldown_until = 0
 local smart_stagger_field: string? = nil
 local smart_stagger_at = 0
 local last_staggered_glitter_ts: number? = nil
@@ -269,7 +279,12 @@ const function use_smart_glitter(
 
 	const ok = has_boost_updated(target, before_stacks, before_start)
 	if ok then
-		const after_stacks, after_rem = get_field_boost(target)
+		const after_stacks, after_rem, after_start = get_field_boost(target)
+		-- Keep times.Glitter in the exact same server clock domain as BuffTile.TimerStart
+		if after_start > 0 then
+			times.Glitter = after_start
+		end
+		smart_hit_cooldown_until = os.clock() + 10
 		console.Log(`Smart Booster: Glitter applied on {target} (x{after_stacks}, {math.floor(after_rem)}s left)`)
 	else
 		times.Glitter = prev_ts
@@ -311,6 +326,8 @@ const function send_remote_dice(
 	end
 
 	const before_stacks, _, before_start = get_field_boost(target)
+	const prev_alert = Items.LastDiceAlert
+	const prev_alert_time = if prev_alert then prev_alert.Time else 0
 	const console = assert(State.Console)
 	console.Status(true, `Smart Booster: Rolling {chosen} for {target} ({reason})`)
 	Remotes.Event.PlayerActivesCommand({ Name = chosen })
@@ -323,9 +340,24 @@ const function send_remote_dice(
 		BeforeStacks = before_stacks,
 		BeforeStart = before_start,
 		SentAt = os.clock(),
+		PrevAlertTime = prev_alert_time,
 	}
 	next_wake = os.clock() + cd
 	return true
+end
+
+const function mark_smart_dice_hit(target: string, dice: DiceName, last_glitter: number?, next_threshold: number)
+	const stacks, boost_rem = get_field_boost(target)
+	const console = assert(State.Console)
+	console.Log(`Smart Booster: {dice} hit {target} (x{stacks}, {math.floor(boost_rem)}s left)`)
+
+	-- Unconditionally clear pending & stagger state and lock anti-double-roll cooldown
+	pending_smart_roll = nil
+	smart_stagger_field = nil
+	smart_stagger_at = 0
+	last_staggered_glitter_ts = last_glitter
+	smart_hit_cooldown_until = os.clock() + 20
+	next_wake = os.clock() + math.clamp(boost_rem - next_threshold, 10, 45)
 end
 
 const function settle_pending_roll(
@@ -343,28 +375,46 @@ const function settle_pending_roll(
 		return "done"
 	end
 
+	const now_clock = os.clock()
+	const elapsed = now_clock - pending.SentAt
+	const cd = DICE_COOLDOWNS[pending.Dice]
+	const result_timeout = DICE_RESULT_TIMEOUT[pending.Dice]
+
+	-- 1. Confirmed via BuffTile update
 	if has_boost_updated(target, pending.BeforeStacks, pending.BeforeStart) then
-		const stacks, boost_rem = get_field_boost(target)
-		const console = assert(State.Console)
-		console.Log(`Smart Booster: {pending.Dice} hit {target} (x{stacks}, {math.floor(boost_rem)}s left)`)
-		pending_smart_roll = nil
-
-		if pending.Phase == "stagger" then
-			smart_stagger_field = nil
-			smart_stagger_at = 0
-			last_staggered_glitter_ts = last_glitter
-		end
-
-		next_wake = os.clock() + math.clamp(boost_rem - next_threshold, 5, 45)
+		mark_smart_dice_hit(target, pending.Dice, last_glitter, next_threshold)
 		return "hit"
 	end
 
-	if os.clock() - pending.SentAt < DICE_COOLDOWNS[pending.Dice] then
-		next_wake = pending.SentAt + DICE_COOLDOWNS[pending.Dice]
+	-- 2. Check ReceiveAlert for exact Dice landing field (arrives even before BuffTile on laggy links!)
+	const alert = Items.LastDiceAlert
+	if alert and alert.Time > pending.PrevAlertTime then
+		if string.find(alert.Text, target, 1, true) ~= nil then
+			-- Alert confirmed this Dice hit target! Wait briefly for BuffTile to reflect it, never roll another Dice!
+			if elapsed < result_timeout then
+				next_wake = now_clock + 0.25
+				return "waiting"
+			end
+			mark_smart_dice_hit(target, pending.Dice, last_glitter, next_threshold)
+			return "hit"
+		end
+
+		-- Alert confirmed this Dice landed on a DIFFERENT field: wait only for server dice cooldown
+		if elapsed < cd then
+			next_wake = pending.SentAt + cd
+			return "waiting"
+		end
+
+		pending_smart_roll = nil
+		return "done"
+	end
+
+	-- 3. Neither BuffTile nor ReceiveAlert has arrived yet: wait full result_timeout before assuming miss
+	if elapsed < result_timeout then
+		next_wake = math.min(pending.SentAt + result_timeout, now_clock + 0.35)
 		return "waiting"
 	end
 
-	-- Previous dice missed target field; clear so caller can roll the next dice
 	pending_smart_roll = nil
 	return "done"
 end
@@ -456,22 +506,48 @@ const function roll_smart_dice_urgent(
 			return true
 		end
 
+		const prev_alert = Items.LastDiceAlert
+		const prev_alert_time = if prev_alert then prev_alert.Time else 0
+		const sent_at = os.clock()
 		console.Status(true, `Smart Booster: Rolling {chosen} for {target} ({reason})`)
 		Remotes.Event.PlayerActivesCommand({ Name = chosen })
 		times[chosen] = workspace:GetServerTimeNow()
 
-		-- Wait full dice cooldown while polling BuffTile every frame (never exit early on egg count drop!)
+		const result_timeout = DICE_RESULT_TIMEOUT[chosen]
 		WaitWhile(function()
-			return not context.Cancelled and not has_boost_updated(target, before_stacks, before_start)
-		end, cd)
+			if context.Cancelled then
+				return false
+			end
+			if has_boost_updated(target, before_stacks, before_start) then
+				return false
+			end
+			const alert = Items.LastDiceAlert
+			if alert and alert.Time > prev_alert_time then
+				if string.find(alert.Text, target, 1, true) ~= nil then
+					-- Alert confirmed target hit! Wait up to 0.5s for BuffTile then exit immediately
+					return os.clock() - alert.Time < 0.5
+				end
+				-- Alert confirmed miss on another field: only wait remaining server cooldown
+				return os.clock() - sent_at < cd
+			end
+			return true
+		end, result_timeout)
 
 		if context.Cancelled then
 			return false
 		end
 
-		if has_boost_updated(target, before_stacks, before_start) then
+		const alert = Items.LastDiceAlert
+		const alert_hit = alert ~= nil
+			and alert.Time > prev_alert_time
+			and string.find(alert.Text, target, 1, true) ~= nil
+		if has_boost_updated(target, before_stacks, before_start) or alert_hit then
 			const after_stacks, after_rem = get_field_boost(target)
 			console.Log(`Smart Booster: {chosen} hit {target} (x{after_stacks}, {math.floor(after_rem)}s left)`)
+			smart_stagger_field = nil
+			smart_stagger_at = 0
+			last_staggered_glitter_ts = times.Glitter
+			smart_hit_cooldown_until = os.clock() + 20
 			return true
 		end
 	end
@@ -514,6 +590,12 @@ const function run_smart_booster(context: Types.Context, data: Types.ClientStatC
 	-- Verify result of a previous non-blocking Smart Dice roll first
 	const settle = settle_pending_roll(target, last_glitter, next_threshold)
 	if settle == "hit" or settle == "waiting" then
+		return true
+	end
+
+	-- Anti-double-roll guard right after a confirmed hit (unless boost is somehow missing/urgent)
+	if stacks > 0 and boost_rem > SMART_URGENT_SECONDS and os.clock() < smart_hit_cooldown_until then
+		next_wake = smart_hit_cooldown_until
 		return true
 	end
 
@@ -692,6 +774,10 @@ Listeners.Add(
 
 		const settle = settle_pending_roll(target, last_glitter, next_threshold)
 		if settle == "hit" or settle == "waiting" then
+			return
+		end
+
+		if boost_rem > SMART_URGENT_SECONDS and now_clock < smart_hit_cooldown_until then
 			return
 		end
 
@@ -942,6 +1028,7 @@ const function refresh()
 	table.clear(failures)
 	table.clear(retry_at)
 	next_wake = 0
+	smart_hit_cooldown_until = 0
 	smart_stagger_field = nil
 	smart_stagger_at = 0
 	last_staggered_glitter_ts = nil

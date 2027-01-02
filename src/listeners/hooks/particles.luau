@@ -224,8 +224,8 @@ const function on_event(name: string, t: unknown): ...unknown
 
 		if not data.Friendly and (data.Target == nil or data.Target == Player) then
 			-- Hostile Coconut Crab falling coconut (BSS sends `Dur`, not `FallDuration`,
-			-- and scales the warning/damage disk to `Radius * 1.1`).
-			if radius >= 14 or FindField(data.Pos) == "Coconut Field" then
+			-- defaults `Radius` to 10, and scales the warning/damage disk to `Radius * 1.1`).
+			if Items.CocoCrab ~= nil or radius >= 10 or FindField(data.Pos) == "Coconut Field" then
 				const dur = data.Dur or data.FallDuration or 2.6
 				CrabCoconuts[data.Pos] = {
 					Start = clock(),

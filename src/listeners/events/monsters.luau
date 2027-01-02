@@ -67,14 +67,34 @@ const function added(instance: Instance)
 		return
 	end
 
-	const key = boss_keys[name]
+	const key: BossKey? = boss_keys[name]
+		or if string.find(name, "Coconut Crab", 1, true)
+			then "CocoCrab"
+			elseif string.find(name, "King Beetle", 1, true) then "KingBeetle"
+			elseif string.find(name, "Stump Snail", 1, true) then "StumpSnail"
+			elseif string.find(name, "Tunnel Bear", 1, true) then "TunnelBear"
+			else nil
 	if key then
 		const target = instance:WaitForChild("Target", 2)
 		if not target or not target:IsA("ObjectValue") or not instance.Parent or not Listeners.Get("monsters1") then
 			return
 		end
 
-		if target.Value == Player then
+		-- Target.Value can replicate a frame or two after the ObjectValue child is added
+		if target.Value == nil then
+			const deadline = os.clock() + 1.5
+			while
+				target.Value == nil
+				and os.clock() < deadline
+				and instance.Parent
+				and target.Parent
+				and Listeners.Get("monsters1")
+			do
+				task.wait(0.05)
+			end
+		end
+
+		if target.Value == Player and instance.Parent then
 			tracked_bosses[instance] = key
 			set_boss(key, instance)
 		end
