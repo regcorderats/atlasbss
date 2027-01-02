@@ -100,7 +100,12 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 				Indent = true,
 				ShowIf = { Id = "boosters_smart" },
 			}),
-			UI.Slider("Refresh Boost At (secs left)", "boosters_smart_refresh", 30, 150, 60, {
+			UI.Slider("Glitter Refresh At (secs left)", "boosters_smart_glitter_refresh", 15, 150, 45, {
+				Step = 5,
+				Indent = true,
+				ShowIf = { Id = "boosters_smart" },
+			}),
+			UI.Slider("Dice Refresh At (secs left)", "boosters_smart_dice_refresh", 30, 300, 120, {
 				Step = 10,
 				Indent = true,
 				ShowIf = { Id = "boosters_smart" },
