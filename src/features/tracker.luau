@@ -237,6 +237,8 @@ type TrackedPassive = {
 
 const tracked_passives: { [string]: TrackedPassive } = {}
 const passive_order: { string } = {}
+local star_saw_active_until = 0
+local star_saw_progress_known = false
 
 -- Cached hive bee counts (refreshed periodically)
 const bee_counts: { [string]: number } = {}
@@ -597,6 +599,9 @@ const function SyncExistingPassives()
 				const p = get_or_create_passive(name)
 				if type(tile) == "table" and type(tile.Progress) == "table" and type(tile.Progress[1]) == "number" then
 					p.Progress = tile.Progress[1]
+					if name == "Star Saw" then
+						star_saw_progress_known = true
+					end
 				end
 			end
 		end
@@ -629,9 +634,16 @@ const function OnPassiveEvent(passives: { [string]: any })
 				if action == "Update" then
 					if type(data.Values) == "table" and type(data.Values[1]) == "number" then
 						p.Progress = data.Values[1]
+						if name == "Star Saw" then
+							star_saw_progress_known = true
+						end
 					end
 				elseif action == "Use" then
 					p.Progress = 0
+					if name == "Star Saw" then
+						star_saw_progress_known = true
+						star_saw_active_until = now + 30
+					end
 					if not paused then
 						p.Triggers += 1
 						p.LastTriggered = now
@@ -1199,6 +1211,22 @@ const function OnLocalFX(fx_name: unknown, payload: unknown)
 
 	const now = os.clock()
 
+	-- Track local Star Saw active timer even while tracker is paused (used by zero-waste Auto Star Saw)
+	if fx_name == "StarSaw" and type(payload) == "table" then
+		const p = payload :: any
+		const root_raw = p.Root
+		const char = Player.Character
+		if typeof(root_raw) == "Instance" and char and (root_raw :: Instance):IsDescendantOf(char) then
+			local rem = 30
+			const start_t = p.Start
+			const st_val = workspace:FindFirstChild("ServerTick")
+			if type(start_t) == "number" and st_val and st_val:IsA("NumberValue") then
+				rem = math.clamp(30 - math.max(0, st_val.Value - start_t), 0, 30)
+			end
+			star_saw_active_until = math.max(star_saw_active_until, now + rem)
+		end
+	end
+
 	-- Track spawned petal ID -> Color even while paused so unpausing mid-fall still maps exact colors
 	if fx_name == "PluckedPetal" and type(payload) == "table" then
 		const p = payload :: any
@@ -1680,6 +1708,13 @@ const function BuildTextReport(): string
 	return table.concat(lines, "\n")
 end
 
+const function GetStarSawState(): (number?, number)
+	const p = tracked_passives["Star Saw"]
+	const prog = if star_saw_progress_known and p then math.clamp(p.Progress, 0, 2) else nil
+	const rem = math.max(0, star_saw_active_until - os.clock())
+	return prog, rem
+end
+
 return {
 	OnItemPackEvent = OnItemPackEvent,
 	OnPassiveEvent = OnPassiveEvent,
@@ -1691,6 +1726,7 @@ return {
 	OnAlert = OnAlert,
 	SyncHiveCombos = SyncHiveCombos,
 	SyncExistingPassives = SyncExistingPassives,
+	GetStarSawState = GetStarSawState,
 	GetSnapshot = GetSnapshot,
 	Reset = Reset,
 	SetPaused = SetPaused,

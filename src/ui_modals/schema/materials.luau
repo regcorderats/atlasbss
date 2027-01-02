@@ -35,11 +35,11 @@ for _, material in Materials.List do
 	if name == "Stinger" then
 		-- stylua: ignore start
 		table.insert(controls, UI.Switch("Auto Star Saw", prefix .. "_star_saw", false, {
-			Tooltip = "Uses stingers every 10s when you have Star Saw.",
+			Tooltip = "Summons Star Saw in fields by tracking its live 30s timer & 0/3..2/3 counter — never overwrites an active Saw or wastes Stingers outside fields.",
 		}))
 		table.insert(controls, UI.Switch("Only During SSA Passive", prefix .. "_star_saw_ssa", false, {
 			Indent = true,
-			Tooltip = "Only triggers Auto Star Saw while Pop, Scorching, or Gummy Star is active.",
+			Tooltip = "Only summons Star Saw while Pop, Scorching, or Gummy Star has enough time left (>=12s, or >=4s when 2/3 free refund).",
 		}))
 		-- stylua: ignore end
 	else

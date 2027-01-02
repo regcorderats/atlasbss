@@ -5,6 +5,8 @@ const FindField = require("@s/movement/field").Find
 
 const Remotes = require("@s/remotes")
 const GetBuffInfo = Remotes.GetBuffInfo
+const GetBuffTile = Remotes.GetBuffTile
+const Tracker = require("@s/features/tracker")
 
 export type Material =
 	"Gumdrops"
@@ -122,6 +124,95 @@ for i, material in List do
 end
 
 const last_attempt: { [string]: number? } = {}
+local last_stinger_send = 0
+local last_stinger_seen_ts: number? = nil
+local last_saw_trigger_send = 0
+
+const STAR_SAW_DURATION = 30
+const STAR_SAW_STEP_CD = 1.35
+const STAR_SAW_FINAL_LEAD = 1.2
+const STAR_SAW_STEP_LEAD = 1.4
+const STAR_SAW_SSA_MIN_REM = 12
+const STAR_SAW_SSA_FREE_MIN_REM = 4
+
+const function get_buff_remaining(name: string, server_now: number): number
+	const tile = GetBuffTile(name)
+	if not tile or type(tile.TimerStart) ~= "number" or type(tile.TimerDur) ~= "number" then
+		return 0
+	end
+	return math.max(0, tile.TimerStart + tile.TimerDur - server_now)
+end
+
+const function get_star_saw_state(data: Types.ClientStatCache, server_now: number): (number, number)
+	const live_prog, live_rem = Tracker.GetStarSawState()
+	const ab = data.Abilities and data.Abilities["Star Saw"]
+
+	local prog = 0
+	if live_prog ~= nil then
+		prog = live_prog
+	elseif ab and type(ab.TriggerValues) == "table" and type(ab.TriggerValues[1]) == "number" then
+		prog = math.clamp(ab.TriggerValues[1], 0, 2)
+	end
+
+	local cache_rem = 0
+	if ab and type(ab.UseTime) == "number" and ab.UseTime > 0 then
+		cache_rem = math.clamp(STAR_SAW_DURATION - math.max(0, server_now - ab.UseTime), 0, STAR_SAW_DURATION)
+	end
+
+	return prog, math.max(live_rem, cache_rem)
+end
+
+const function should_use_star_saw(
+	data: Types.ClientStatCache,
+	stinger_count: number,
+	server_now: number,
+	clock_now: number,
+	elapsed: number,
+	last_server_ts: number?,
+	only_during_ssa: boolean
+): (boolean, number)
+	const prog, saw_rem = get_star_saw_state(data, server_now)
+	const needed = 3 - prog
+
+	-- Never burn the last 1-2 Stingers if there aren't enough left to actually reach 3/3 and summon Star Saw
+	if stinger_count < needed then
+		return false, prog
+	end
+
+	-- Post-summon guard while server replicates UseTime / LocalFX.StarSaw
+	if clock_now - last_saw_trigger_send < 3.5 then
+		return false, prog
+	end
+
+	-- Respect BSS 1s Stinger cooldown and guard against lag double-sends before PlayerActiveTimes updates
+	if elapsed < 1.25 then
+		return false, prog
+	end
+	if last_stinger_send > 0 and last_server_ts == last_stinger_seen_ts and clock_now - last_stinger_send < 2.8 then
+		return false, prog
+	end
+
+	-- Exact lead-time window before current Star Saw expires:
+	-- 2/3 -> wait until <= 1.2s left (never overwrite active Saw!); 1/3 -> <= 2.6s; 0/3 -> <= 4.0s
+	const trigger_window = STAR_SAW_FINAL_LEAD + (needed - 1) * STAR_SAW_STEP_LEAD
+	if saw_rem > trigger_window then
+		return false, prog
+	end
+
+	if only_during_ssa then
+		const ssa_rem = math.max(
+			get_buff_remaining("Pop Star Aura", server_now),
+			get_buff_remaining("Scorching Star Aura", server_now),
+			get_buff_remaining("Gummy Star Aura", server_now)
+		)
+		const min_ssa = if prog == 2 then STAR_SAW_SSA_FREE_MIN_REM else STAR_SAW_SSA_MIN_REM
+		if ssa_rem < min_ssa then
+			return false, prog
+		end
+	end
+
+	return true, prog
+end
 
 const function is_overridden(name: Material): boolean
 	const overrides = OVERRIDDEN_BY[name]
@@ -176,7 +267,9 @@ const function is_smart_farm_ready(physical_field: string?): boolean
 end
 
 const function attempt_throttle(name: Material): number
-	if name == "Gumdrops" then
+	if name == "Stinger" then
+		return STAR_SAW_STEP_CD
+	elseif name == "Gumdrops" then
 		return 2.5
 	elseif name == "Snowflake" then
 		return 3
@@ -220,7 +313,8 @@ const function Run(
 	local pop: boolean?, scorch: boolean?, gummy: boolean?
 
 	for _, material in materials do
-		if (data.Eggs[material.EggType] or 0) <= 0 then
+		const item_count = data.Eggs[material.EggType] or 0
+		if item_count <= 0 then
 			continue
 		end
 
@@ -233,11 +327,21 @@ const function Run(
 		const last = times[name]
 		const elapsed = if last then now - last else math.huge
 		local use = false
+		local saw_prog_used: number? = nil
 
 		if name == "Gumdrops" and elapsed > 2.5 then
 			use = ((options and options.Gumdrops) or GetBuffInfo("Unlimited Gumdrops") ~= nil) and physical_field ~= nil
 		elseif name == "Stinger" and options then
-			use = (options.Stingers and elapsed > 29) or (options.StarSaw and has_star_saw and elapsed > 10)
+			if options.StarSaw and has_star_saw then
+				const saw_ok, prog = should_use_star_saw(data, item_count, now, clock_now, elapsed, last, false)
+				if saw_ok then
+					use = true
+					saw_prog_used = prog
+				end
+			end
+			if not use and options.Stingers and elapsed > 29 then
+				use = true
+			end
 		elseif name == "Enzymes" and options then
 			use = options.Enzymes and elapsed > 600 and not is_overridden(name)
 		elseif name == "Oil" and options then
@@ -253,43 +357,44 @@ const function Run(
 				continue
 			end
 
-			const saved = StateConfig[material.Interval]
-			const interval = if type(saved) == "number" then saved else material.DefaultInterval
-			const min_cd = if name == "Stinger" and not has_star_saw then 30 else material.MinCooldown
-			const interval_seconds = math.max(interval * material.Seconds, min_cd)
-
-			if StateConfig[material.UseAfterInterval] == true and elapsed >= interval_seconds then
-				use = true
-			end
-
 			-- stylua: ignore start
 			const star_saw = name == "Stinger" and has_star_saw
 				and StateConfig[material.StarSaw] == true
 			const star_saw_ssa = star_saw and StateConfig[material.StarSawSSA] == true
 			-- stylua: ignore end
 
-			if not use and star_saw and not star_saw_ssa and elapsed >= 10 then
-				use = true
+			const saved = StateConfig[material.Interval]
+			const interval = if type(saved) == "number" then saved else material.DefaultInterval
+			const min_cd = if name == "Stinger" and not has_star_saw then 30 else material.MinCooldown
+			const interval_seconds = math.max(interval * material.Seconds, min_cd)
+
+			-- When Auto Star Saw is enabled, let smart Star Saw timing own Stinger usage (prevents interval overlap/waste)
+			if StateConfig[material.UseAfterInterval] == true and not star_saw and elapsed >= interval_seconds then
+				if name ~= "Stinger" or physical_field ~= nil then
+					use = true
+				end
+			end
+
+			if not use and star_saw and physical_field ~= nil then
+				const saw_ok, prog = should_use_star_saw(data, item_count, now, clock_now, elapsed, last, star_saw_ssa)
+				if saw_ok then
+					use = true
+					saw_prog_used = prog
+				end
 			end
 
 			const when_pop = StateConfig[material.Pop] == true
 			const when_scorch = StateConfig[material.Scorch] == true
 			const when_gummy = StateConfig[material.Gummy] == true
 
-			if
-				not use
-				and elapsed >= (if star_saw_ssa then 10 else interval_seconds)
-				and (star_saw_ssa or when_pop or when_scorch or when_gummy)
-			then
+			if not use and elapsed >= interval_seconds and (when_pop or when_scorch or when_gummy) then
 				if pop == nil then
 					pop = GetBuffInfo("Pop Star Aura") ~= nil
 					scorch = GetBuffInfo("Scorching Star Aura") ~= nil
 					gummy = GetBuffInfo("Gummy Star Aura") ~= nil
 				end
 
-				if star_saw_ssa then
-					use = pop or scorch or gummy
-				elseif (when_pop and pop) or (when_scorch and scorch) or (when_gummy and gummy) then
+				if (when_pop and pop) or (when_scorch and scorch) or (when_gummy and gummy) then
 					use = not has_item_buff(name)
 				end
 			end
@@ -300,6 +405,18 @@ const function Run(
 			console.Log("Using material:", name)
 
 			last_attempt[name] = clock_now
+			if name == "Stinger" then
+				last_stinger_send = clock_now
+				last_stinger_seen_ts = last
+				if has_star_saw then
+					const cur_prog = if saw_prog_used ~= nil
+						then saw_prog_used
+						else select(1, get_star_saw_state(data, now))
+					if cur_prog >= 2 then
+						last_saw_trigger_send = clock_now
+					end
+				end
+			end
 			Remotes.Event.PlayerActivesCommand({ Name = name })
 			used_count += 1
 
