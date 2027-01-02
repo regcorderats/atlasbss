@@ -131,6 +131,7 @@ for name, def in StickerTypes do
 end
 
 const Stats = {
+	Quests = 0,
 	Planters = 0,
 	Bugs = 0,
 	Bosses = 0,
@@ -145,6 +146,8 @@ const capacity_val = Player.CoreStats.Capacity
 local session_start = os.clock()
 local session_start_unix = os.time()
 local session_start_honey = honey_val.Value
+local session_start_tickets: number? = nil
+local session_start_quests: number? = nil
 
 -- Watcher baselines
 local watcher_ready = false
@@ -155,9 +158,10 @@ local last_dapper_update: number? = nil
 local last_item_counts: { [string]: number } = {}
 
 -- Graph telemetry (1 = Gather, 2 = Convert, 3 = Other)
-const SAMPLE_INTERVAL = 15
+const SAMPLE_INTERVAL = 10
 local hour_start = os.time()
 local hour_start_honey = honey_val.Value
+local prev_hour_avg: number? = nil
 local last_sample_honey = honey_val.Value
 local last_sample_clock = os.clock()
 local last_status = 3
@@ -165,14 +169,67 @@ local last_status_ts = os.clock()
 local last_farm_tick = 0
 local last_convert_tick = 0
 
+local gather_stretch_sec = 0
+local conv_start_clock: number? = nil
+local conv_start_honey = 0
+local conv_gather_dur = 0
+
 local status_changes: { [string]: number } = { ["0"] = 3 }
 local hour_durations = { [1] = 0, [2] = 0, [3] = 0 }
 local session_durations = { [1] = 0, [2] = 0, [3] = 0 }
+local hour_field_durations: { [string]: number } = {}
+local hour_conversions: { GraphRenderer.ConversionRecord } = {}
 local hour_samples: { GraphRenderer.GraphSample } = {}
 local session_curve: { GraphRenderer.SessionPoint } = { { Time = session_start_unix, Honey = 0 } }
 local minute_gains: { number } = {}
 local last_minute_honey = honey_val.Value
 local last_minute_ts = os.clock()
+
+local hour_base_stats = {
+	Quests = 0,
+	Bosses = 0,
+	Bugs = 0,
+	Vicious = 0,
+	Windy = 0,
+	Planters = 0,
+	Tickets = 0,
+	Petals = 0,
+}
+
+const FIELD_TO_NECTAR: { [string]: string } = {
+	["Blue Flower Field"] = "Refreshing",
+	["Strawberry Field"] = "Refreshing",
+	["Coconut Field"] = "Refreshing",
+	["Clover Field"] = "Invigorating",
+	["Cactus Field"] = "Invigorating",
+	["Mountain Top Field"] = "Invigorating",
+	["Pepper Patch"] = "Invigorating",
+	["Dandelion Field"] = "Comforting",
+	["Bamboo Field"] = "Comforting",
+	["Pine Tree Forest"] = "Comforting",
+	["Mushroom Field"] = "Motivating",
+	["Spider Field"] = "Motivating",
+	["Stump Field"] = "Motivating",
+	["Rose Field"] = "Motivating",
+	["Sunflower Field"] = "Satisfying",
+	["Pineapple Patch"] = "Satisfying",
+	["Pumpkin Patch"] = "Satisfying",
+}
+
+pcall(function()
+	const ntypes = Remotes.NectarTypes.GetTypes()
+	if type(ntypes) == "table" then
+		for nname, ndef in ntypes do
+			if type(ndef) == "table" and type(ndef.Fields) == "table" then
+				for _, fname in ndef.Fields do
+					if type(fname) == "string" then
+						FIELD_TO_NECTAR[fname] = nname
+					end
+				end
+			end
+		end
+	end
+end)
 
 const function get_player_label(): string
 	return if StateConfig.anonymous then "Anonymous" else Player.Name
@@ -943,11 +1000,44 @@ const function poll_watchers()
 	end
 end
 
+const function get_ticket_gain(): number
+	const data = Remotes.Cache()
+	const cur_t = if data and data.Eggs and type(data.Eggs.Ticket) == "number" then data.Eggs.Ticket else nil
+	if cur_t == nil then
+		return 0
+	end
+	if session_start_tickets == nil then
+		session_start_tickets = cur_t
+		return 0
+	end
+	return math.max(0, cur_t - session_start_tickets)
+end
+
+const function get_quest_gain(): number
+	const data = Remotes.Cache()
+	const comp = if data and data.Quests and type(data.Quests.Completed) == "table" then #data.Quests.Completed else nil
+	if comp == nil then
+		return Stats.Quests
+	end
+	if session_start_quests == nil then
+		session_start_quests = comp
+		return Stats.Quests
+	end
+	return math.max(Stats.Quests, comp - session_start_quests)
+end
+
 const function flush_status_time()
 	const now = os.clock()
 	const dt = math.max(0, now - last_status_ts)
 	hour_durations[last_status] = (hour_durations[last_status] or 0) + dt
 	session_durations[last_status] = (session_durations[last_status] or 0) + dt
+	if last_status == 1 then
+		gather_stretch_sec += dt
+		const f = State.FarmingFieldName or State.FieldName
+		if type(f) == "string" and f ~= "" then
+			hour_field_durations[f] = (hour_field_durations[f] or 0) + dt
+		end
+	end
 	last_status_ts = now
 end
 
@@ -956,7 +1046,31 @@ const function set_status(code: number)
 		return
 	end
 
+	const prev_status = last_status
 	flush_status_time()
+
+	-- Track completed hive conversions (entering / leaving Convert state)
+	if code == 2 then
+		conv_start_clock = os.clock()
+		conv_start_honey = honey_val.Value
+		conv_gather_dur = gather_stretch_sec
+	elseif prev_status == 2 and conv_start_clock then
+		const conv_dur = os.clock() - conv_start_clock
+		if conv_dur >= 2 then
+			table.insert(hour_conversions, {
+				Time = os.time(),
+				GatherDur = conv_gather_dur,
+				ConvertDur = conv_dur,
+				Honey = math.max(0, honey_val.Value - conv_start_honey),
+			})
+			if #hour_conversions > 40 then
+				table.remove(hour_conversions, 1)
+			end
+		end
+		conv_start_clock = nil
+		gather_stretch_sec = 0
+	end
+
 	last_status = code
 	if StateConfig.webhook_graph or StateConfig.dashboard then
 		status_changes[tostring(math.max(0, os.time() - hour_start))] = code
@@ -985,6 +1099,38 @@ const function get_buff_combo(name: string): number
 	return if tile then (tile.Combo or 1) else 0
 end
 
+-- Exact BSS ScaleModsWithDur / FillDur buff resolver (Flame Heat x1.20..x2.00, Bubble Bloat x1.0..x6.0, Tide Blessing x1.01..x1.20)
+const function get_scaled_buff(name: string, default_min: number, default_max: number, default_power: number): number
+	const tile: any = GetBuffTile(name)
+	if not tile then
+		return 0
+	end
+
+	local frac: number? = nil
+	const dur = tile.TimerDur
+	const start = tile.TimerStart
+	if type(dur) == "number" and dur > 0 and type(start) == "number" then
+		frac = math.clamp(1 - (workspace:GetServerTimeNow() - start) / dur, 0, 1)
+	else
+		const ok, bar_scale = pcall(function()
+			return tile.Obj.BG.Bar.Size.Y.Scale
+		end)
+		if ok and type(bar_scale) == "number" then
+			frac = math.clamp(bar_scale, 0, 1)
+		end
+	end
+
+	if not frac or frac <= 0 then
+		return 0
+	end
+
+	const mod = tile.ScalingMod
+	const min_v = if type(mod) == "table" and type(mod.MinValue) == "number" then mod.MinValue else default_min
+	const max_v = if type(mod) == "table" and type(mod.MaxValue) == "number" then mod.MaxValue else default_max
+	const pwr = if type(mod) == "table" and type(mod.ScalingPower) == "number" then mod.ScalingPower else default_power
+	return min_v + (max_v - min_v) * math.pow(frac, pwr)
+end
+
 const function any_buff_active(names: { string }): boolean
 	for _, n in names do
 		if GetBuffTile(n) then
@@ -1005,9 +1151,18 @@ const function capture_sample(): GraphRenderer.GraphSample
 	const cap = math.max(1, capacity_val.Value)
 	const bag_pct = math.clamp(pollen_val.Value / cap * 100, 0, 100)
 
-	const heat = get_buff_combo("Flame Heat")
-	const bloat = get_buff_combo("Bubble Bloat")
-	const heat_or_bloat = if heat > 0 then math.clamp(heat, 0, 100) else math.clamp(bloat / 6 * 100, 0, 100)
+	const active_field = if last_status == 1 then (State.FarmingFieldName or State.FieldName) else State.FieldName
+	const field_boost = if type(active_field) == "string" and active_field ~= ""
+		then math.clamp(get_buff_combo(`{active_field} Boost`), 0, 4)
+		else 0
+
+	const data = Remotes.Cache()
+	const balloon = data and data.HiveBalloon
+	const balloon_pol = if balloon then (balloon.Pollen or 0) else 0
+
+	-- Fixed Flame Heat & Bubble Bloat using exact BSS ScaleModsWithDur math!
+	const flame_heat = get_scaled_buff("Flame Heat", 1.2, 2.0, 1.5)
+	const bubble_bloat = get_scaled_buff("Bubble Bloat", 1.0, 6.0, 1.0)
 
 	return {
 		Time = os.time(),
@@ -1015,15 +1170,24 @@ const function capture_sample(): GraphRenderer.GraphSample
 		CumHoney = math.max(0, cur_honey - hour_start_honey),
 		BagPct = bag_pct,
 		State = last_status,
+		Field = active_field,
+		FieldBoost = field_boost,
+		BalloonPollen = balloon_pol,
 		RedBoost = math.clamp(get_buff_combo("Red Boost"), 0, 10),
 		BlueBoost = math.clamp(get_buff_combo("Blue Boost"), 0, 10),
-		Precision = math.clamp(get_buff_combo("Precision"), 0, 10),
 		Haste = math.clamp(get_buff_combo("Haste"), 0, 10),
 		Focus = math.clamp(get_buff_combo("Focus"), 0, 10),
-		FlameOrBloat = heat_or_bloat,
+		Precision = math.clamp(get_buff_combo("Precision"), 0, 10),
+		Inspire = math.clamp(get_buff_combo("Inspire"), 0, 50),
+		BombCombo = math.clamp(get_buff_combo("Bomb Combo"), 0, 10),
+		BalloonAura = math.clamp(get_buff_combo("Balloon Aura"), 0, 10),
+		FlameHeat = flame_heat,
+		BubbleBloat = bubble_bloat,
+		HoneyMark = math.clamp(get_buff_combo("Honey Mark"), 0, 3),
+		PollenMark = math.clamp(get_buff_combo("Pollen Mark"), 0, 3),
 		Melody = GetBuffTile("Melody") ~= nil,
-		BabyLove = GetBuffTile("Baby Love") ~= nil,
 		BearMorph = any_buff_active(BEAR_MORPH_BUFFS),
+		BabyLove = GetBuffTile("Baby Love") ~= nil,
 		Passive = any_buff_active(PASSIVE_BUFFS),
 	}
 end
@@ -1058,18 +1222,62 @@ const function build_graph_payload(): GraphRenderer.GraphPayload
 			const ptype = PlanterTypes[pl.Type]
 			const pname = if ptype and ptype.DisplayName then ptype.DisplayName else pl.Type
 			const field = FindField(pl.Pos) or "Unknown"
-			const pct = math.floor((pl.GrowthPercent or 0) * 1000) / 10
-			table.insert(planters_list, { Name = pname, RawType = pl.Type, Field = field, Pct = pct })
+			const growth = math.clamp(pl.GrowthPercent or 0, 0, 1)
+			const pct = math.floor(growth * 1000) / 10
+			const max_g = if ptype and type(ptype.MaxGrowth) == "number" then ptype.MaxGrowth else nil
+			const rem_sec = if max_g and growth < 1 then math.max(0, (1 - growth) * max_g) else nil
+			table.insert(planters_list, {
+				Name = pname,
+				RawType = pl.Type,
+				Field = field,
+				Nectar = FIELD_TO_NECTAR[field],
+				Pct = pct,
+				RemainingSec = rem_sec,
+			})
 		end
 	end
 
-	const bloat_tile = GetBuffTile("Bubble Bloat")
-	const bloat_val = if bloat_tile then (bloat_tile.Combo or 1) else 0
+	const field_rows: { GraphRenderer.FieldGatherRow } = {}
+	for fname, dur in hour_field_durations do
+		if dur > 0 then
+			table.insert(field_rows, { Field = fname, Duration = dur })
+		end
+	end
+	table.sort(field_rows, function(a: GraphRenderer.FieldGatherRow, b: GraphRenderer.FieldGatherRow): boolean
+		return a.Duration > b.Duration
+	end)
+
+	const bloat_val = get_scaled_buff("Bubble Bloat", 1.0, 6.0, 1.0)
+	const tide_val = get_scaled_buff("Tide Blessing", 1.01, 1.20, 1.0)
 
 	const scurve_copy: { GraphRenderer.SessionPoint } = table.clone(session_curve)
 	table.insert(scurve_copy, { Time = now_unix, Honey = session_gained })
 
 	const snap = Tracker.GetSnapshot()
+	const cur_quests = get_quest_gain()
+	const cur_tickets = get_ticket_gain()
+	const cur_petals = snap.TotalPetalsCaught
+
+	const sess_stats: GraphRenderer.StatsBlock = {
+		Quests = cur_quests,
+		Bosses = Stats.Bosses,
+		Bugs = Stats.Bugs,
+		Vicious = Stats.Vicious,
+		Windy = Stats.Windy,
+		Planters = Stats.Planters,
+		Tickets = cur_tickets,
+		Petals = cur_petals,
+	}
+	const hr_stats: GraphRenderer.StatsBlock = {
+		Quests = math.max(0, cur_quests - hour_base_stats.Quests),
+		Bosses = math.max(0, Stats.Bosses - hour_base_stats.Bosses),
+		Bugs = math.max(0, Stats.Bugs - hour_base_stats.Bugs),
+		Vicious = math.max(0, Stats.Vicious - hour_base_stats.Vicious),
+		Windy = math.max(0, Stats.Windy - hour_base_stats.Windy),
+		Planters = math.max(0, Stats.Planters - hour_base_stats.Planters),
+		Tickets = math.max(0, cur_tickets - hour_base_stats.Tickets),
+		Petals = math.max(0, cur_petals - hour_base_stats.Petals),
+	}
 
 	return {
 		PlayerName = get_player_label(),
@@ -1077,29 +1285,31 @@ const function build_graph_payload(): GraphRenderer.GraphPayload
 		WindowEnd = math.max(hour_start + 60, now_unix),
 		HourEarned = hour_gained,
 		HourAvg = hour_avg,
+		PrevHourAvg = prev_hour_avg,
 		HourDurations = { hour_durations[1], hour_durations[2], hour_durations[3] },
 		CurrentHoney = cur_honey,
+		HourStartHoney = hour_start_honey,
 		SessionHoney = session_gained,
 		SessionTime = session_elapsed,
 		SessionDurations = { session_durations[1], session_durations[2], session_durations[3] },
 		Samples = samples_copy,
 		SessionCurve = scurve_copy,
+		Conversions = table.clone(hour_conversions),
+		FieldGather = field_rows,
 		Nectars = nectars,
 		BuffSummary = {
 			WealthClock = get_buff_combo("Wealth Clock"),
 			BalloonBlessing = get_buff_combo("Balloon Blessing"),
 			BubbleBloat = bloat_val,
+			TideBlessing = tide_val,
 			Precision = get_buff_combo("Precision"),
 			PuffBlessing = get_buff_combo("Puffshroom Blessing"),
 		},
 		Planters = planters_list,
-		Stats = {
-			Bosses = Stats.Bosses,
-			Vicious = Stats.Vicious,
-			Bugs = Stats.Bugs,
-			Planters = Stats.Planters,
-			Windy = Stats.Windy,
-		},
+		Stats = sess_stats,
+		HourStats = hr_stats,
+		PollenCategories = snap.PollenCategories,
+		TopAbilities = snap.TopAbilities,
 		TopBees = snap.Bees,
 		HiveCombos = snap.HiveCombos,
 		Passives = snap.Passives,
@@ -1109,6 +1319,22 @@ const function build_graph_payload(): GraphRenderer.GraphPayload
 end
 
 const function reset_graph_hour()
+	const session_elapsed = math.max(1, os.clock() - session_start)
+	const session_gained = math.max(0, honey_val.Value - session_start_honey)
+	prev_hour_avg = session_gained / session_elapsed * 3600
+
+	const snap = Tracker.GetSnapshot()
+	hour_base_stats = {
+		Quests = get_quest_gain(),
+		Bosses = Stats.Bosses,
+		Bugs = Stats.Bugs,
+		Vicious = Stats.Vicious,
+		Windy = Stats.Windy,
+		Planters = Stats.Planters,
+		Tickets = get_ticket_gain(),
+		Petals = snap.TotalPetalsCaught,
+	}
+
 	hour_start = os.time()
 	hour_start_honey = honey_val.Value
 	last_sample_honey = honey_val.Value
@@ -1118,6 +1344,8 @@ const function reset_graph_hour()
 	last_status_ts = os.clock()
 	status_changes = { ["0"] = last_status }
 	hour_durations = { [1] = 0, [2] = 0, [3] = 0 }
+	table.clear(hour_field_durations)
+	table.clear(hour_conversions)
 	table.clear(hour_samples)
 	table.clear(minute_gains)
 end

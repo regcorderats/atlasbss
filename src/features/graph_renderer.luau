@@ -1,6 +1,6 @@
--- Pure-Luau StatMonitor-style Hourly Graph PNG Renderer
--- Uses shared PngCanvas + BssIcons to render REAL original BSS game icons
--- on Buff Uptime rows, Buff Summary badges, Nectar rings, Planters, and Top Bees / Combos!
+-- Pure-Luau Smooth Anti-Aliased Hourly Report PNG Renderer (gumtune.net layout)
+-- Renders 24-bit Truecolor RGB PNG with proportional anti-aliased Segoe UI typography,
+-- monotone-smoothed gradient area charts, AA pies/bars, and original BSS game icons.
 
 const Types = require("@s/types")
 const PngCanvas = require("@s/utils/png_canvas")
@@ -13,15 +13,24 @@ export type GraphSample = {
 	CumHoney: number,
 	BagPct: number,
 	State: number, -- 1 = Gather, 2 = Convert, 3 = Other
-	RedBoost: number,
-	BlueBoost: number,
-	Precision: number,
-	Haste: number,
-	Focus: number,
-	FlameOrBloat: number,
+	Field: string?,
+	FieldBoost: number, -- 0..4
+	BalloonPollen: number,
+	RedBoost: number, -- 0..10
+	BlueBoost: number, -- 0..10
+	Haste: number, -- 0..10
+	Focus: number, -- 0..10
+	Precision: number, -- 0..10
+	Inspire: number, -- 0..50
+	BombCombo: number, -- 0..10
+	BalloonAura: number, -- 0..10
+	FlameHeat: number, -- 0 or 1.20..2.00 (exact BSS ScaleModsWithDur multiplier)
+	BubbleBloat: number, -- 0 or 1.00..6.00 (exact BSS ScaleModsWithDur multiplier)
+	HoneyMark: number, -- 0..3
+	PollenMark: number, -- 0..3
 	Melody: boolean,
-	BabyLove: boolean,
 	BearMorph: boolean,
+	BabyLove: boolean,
 	Passive: boolean,
 }
 
@@ -30,11 +39,36 @@ export type SessionPoint = {
 	Honey: number,
 }
 
+export type ConversionRecord = {
+	Time: number,
+	GatherDur: number,
+	ConvertDur: number,
+	Honey: number,
+}
+
+export type FieldGatherRow = {
+	Field: string,
+	Duration: number,
+}
+
 export type PlanterSummary = {
 	Name: string,
 	RawType: string?,
 	Field: string,
+	Nectar: string?,
 	Pct: number,
+	RemainingSec: number?,
+}
+
+export type StatsBlock = {
+	Quests: number,
+	Bosses: number,
+	Bugs: number,
+	Vicious: number,
+	Windy: number,
+	Planters: number,
+	Tickets: number,
+	Petals: number,
 }
 
 export type GraphPayload = {
@@ -43,29 +77,31 @@ export type GraphPayload = {
 	WindowEnd: number,
 	HourEarned: number,
 	HourAvg: number,
+	PrevHourAvg: number?,
 	HourDurations: { number },
 	CurrentHoney: number,
+	HourStartHoney: number?,
 	SessionHoney: number,
 	SessionTime: number,
 	SessionDurations: { number },
 	Samples: { GraphSample },
 	SessionCurve: { SessionPoint },
-	Nectars: { number }, -- 5 pcts: COM, MOT, SAT, REF, INV
+	Conversions: { ConversionRecord }?,
+	FieldGather: { FieldGatherRow }?,
+	Nectars: { number }, -- 5 pcts: Comforting, Motivating, Satisfying, Refreshing, Invigorating
 	BuffSummary: {
 		WealthClock: number,
 		BalloonBlessing: number,
 		BubbleBloat: number,
+		TideBlessing: number?,
 		Precision: number,
 		PuffBlessing: number,
 	},
 	Planters: { PlanterSummary },
-	Stats: {
-		Bosses: number,
-		Vicious: number,
-		Bugs: number,
-		Planters: number,
-		Windy: number,
-	},
+	Stats: StatsBlock,
+	HourStats: StatsBlock?,
+	PollenCategories: { Types.PollenCategoryRow }?,
+	TopAbilities: { Types.AbilityPollenRow }?,
 	TopBees: { Types.HoneyRow }?,
 	HiveCombos: { Types.HiveComboRow }?,
 	Passives: { Types.PassiveComboRow }?,
@@ -73,32 +109,110 @@ export type GraphPayload = {
 	PetalsPerHour: number?,
 }
 
-const W = 1080
-const H = 876
+const W = 1480
+const H = 1444
 
-const function format_short(n: number): string
+-- Field accent colors for Field timeline & Gathering by field
+const FIELD_COLORS: { [string]: number } = {
+	["Strawberry Field"] = 0xEF4444,
+	["Rose Field"] = 0xF43F5E,
+	["Pepper Patch"] = 0xDC2626,
+	["Mushroom Field"] = 0xFB7185,
+	["Pine Tree Forest"] = 0x3B82F6,
+	["Blue Flower Field"] = 0x60A5FA,
+	["Bamboo Field"] = 0x2563EB,
+	["Stump Field"] = 0x1D4ED8,
+	["Sunflower Field"] = 0xFACC15,
+	["Dandelion Field"] = 0xE2E8F0,
+	["Spider Field"] = 0xCBD5E1,
+	["Pineapple Patch"] = 0xFBBF24,
+	["Pumpkin Patch"] = 0xF97316,
+	["Cactus Field"] = 0x22C55E,
+	["Clover Field"] = 0x4ADE80,
+	["Coconut Field"] = 0xE5E7EB,
+	["Mountain Top Field"] = 0xA855F7,
+}
+
+const ABILITY_COLORS: { number } = {
+	0xEF4444,
+	0xA855F7,
+	0x38BDF8,
+	0xFACC15,
+	0xF97316,
+}
+
+const SOURCE_COLORS: { [string]: number } = {
+	["Bee abilities"] = 0x3B82F6,
+	["Bees gathering"] = 0x22C55E,
+	Tool = 0xF59E0B,
+	Planters = 0x14B8A6,
+	Walking = 0xA855F7,
+	Other = 0x64748B,
+}
+
+const BEE_COLORS: { [string]: number } = {
+	Precise = 0xA855F7,
+	Spicy = 0xEF4444,
+	Fire = 0xF97316,
+	Vector = 0xE2E8F0,
+	Tabby = 0xF59E0B,
+	Crimson = 0xDC2626,
+	Cobalt = 0x3B82F6,
+	Buoyant = 0x38BDF8,
+	Tadpole = 0x2563EB,
+	Fuzzy = 0xCBD5E1,
+	Gummy = 0xEC4899,
+	Vicious = 0x60A5FA,
+	Digital = 0x22D3EE,
+	Festive = 0xFB7185,
+	Windy = 0xE5E7EB,
+	Bear = 0xC88A53,
+	Photon = 0xFACC15,
+}
+
+const function format_num_lower(n: number, decimals: number?): string
 	const abs_n = math.abs(n)
 	const sign = if n < 0 then "-" else ""
+	const d = decimals or 1
+	const fmt = `%.{d}f`
 	if abs_n >= 1e15 then
-		return string.format("%s%.1fQ", sign, abs_n / 1e15)
+		return sign .. string.format(fmt, abs_n / 1e15) .. "q"
 	elseif abs_n >= 1e12 then
-		return string.format("%s%.1fT", sign, abs_n / 1e12)
+		const t = abs_n / 1e12
+		const td = if decimals then d elseif t >= 100 then 1 elseif t >= 10 then 2 else 3
+		return sign .. string.format(`%.{td}f`, t) .. "t"
 	elseif abs_n >= 1e9 then
-		return string.format("%s%.1fB", sign, abs_n / 1e9)
+		const b = abs_n / 1e9
+		const bd = if decimals then d elseif b >= 100 then 1 else 2
+		return sign .. string.format(`%.{bd}f`, b) .. "b"
 	elseif abs_n >= 1e6 then
-		return string.format("%s%.1fM", sign, abs_n / 1e6)
+		const m = abs_n / 1e6
+		const md = if decimals then d elseif m >= 100 then 1 else 2
+		return sign .. string.format(`%.{md}f`, m) .. "m"
 	elseif abs_n >= 1e3 then
-		return string.format("%s%.1fK", sign, abs_n / 1e3)
+		return sign .. string.format("%.1fk", abs_n / 1e3)
 	end
 	return string.format("%s%d", sign, math.floor(abs_n + 0.5))
 end
 
-const function format_hms(secs: number): string
-	const s = math.max(0, math.floor(secs))
+const function format_dur_short(secs: number): string
+	const s = math.max(0, math.floor(secs + 0.5))
 	const h = math.floor(s / 3600)
 	const m = math.floor((s % 3600) / 60)
 	const r = s % 60
-	return string.format("%02d:%02d:%02d", h, m, r)
+	if h > 0 then
+		return `{h}h {m}m`
+	elseif m > 0 then
+		return `{m}m {r}s`
+	end
+	return `{r}s`
+end
+
+const function format_mmss(secs: number): string
+	const s = math.max(0, math.floor(secs + 0.5))
+	const m = math.floor(s / 60)
+	const r = s % 60
+	return string.format("%02d:%02d", m, r)
 end
 
 const function format_hm(unix_ts: number): string
@@ -106,16 +220,121 @@ const function format_hm(unix_ts: number): string
 	return string.format("%02d:%02d", t.hour, t.min)
 end
 
-const function state_colors(st: number): (number, number)
-	if st == 1 then
-		return C.GATHER, C.GATHER_FILL
-	elseif st == 2 then
-		return C.CONVERT, C.CONVERT_FILL
-	end
-	return C.OTHER, C.OTHER_FILL
+const function format_header_date(t_start: number, t_end: number): string
+	const weekdays = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
+	const months = {
+		"January",
+		"February",
+		"March",
+		"April",
+		"May",
+		"June",
+		"July",
+		"August",
+		"September",
+		"October",
+		"November",
+		"December",
+	}
+	const dt = os.date("*t", math.floor(t_end))
+	const wd = weekdays[dt.wday] or ""
+	const mo = months[dt.month] or ""
+	return `{wd} {dt.day} {mo} {dt.year}, {format_hm(t_start)} - {format_hm(t_end)}`
 end
 
-const function draw_time_axis(
+const function format_pct_uptime(pct: number): string
+	if pct > 0 and pct < 1 then
+		return "<1%"
+	end
+	return `{math.floor(pct + 0.5)}%`
+end
+
+const function truncate_px(str: string, max_w: number, face: string): string
+	if PngCanvas.MeasureFontText(str, face) <= max_w then
+		return str
+	end
+	local s = str
+	while #s > 1 and PngCanvas.MeasureFontText(s .. "..", face) > max_w do
+		s = string.sub(s, 1, #s - 1)
+	end
+	return s .. ".."
+end
+
+const function state_color(st: number): number
+	if st == 1 then
+		return C.GATHER
+	elseif st == 2 then
+		return C.CONVERT
+	end
+	return C.OTHER
+end
+
+const function CollectNeededAssetIds(payload: GraphPayload): { string }
+	const ids: { string } = {}
+	const function add_id(id: string?)
+		if id and id ~= "" then
+			table.insert(ids, id)
+		end
+	end
+
+	for _, bname in
+		{
+			"Red Boost",
+			"Blue Boost",
+			"Haste",
+			"Focus",
+			"Precision",
+			"Inspire",
+			"Bomb Combo",
+			"Balloon Aura",
+			"Flame Heat",
+			"Bubble Bloat",
+			"Honey Mark",
+			"Pollen Mark",
+			"Melody",
+			"Brown Bear Morph",
+			"Baby Love",
+			"Wealth Clock",
+			"Balloon Blessing",
+			"Tide Blessing",
+			"Puffshroom Blessing",
+		}
+	do
+		add_id(BssIcons.GetBuffIcon(bname).AssetId)
+	end
+	add_id(BssIcons.GetPassiveIcon("Scorching Star").AssetId)
+
+	for _, n in { "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" } do
+		add_id(BssIcons.GetNectarIcon(n).AssetId)
+	end
+
+	for _, pl in payload.Planters do
+		add_id(BssIcons.GetPlanterIcon(pl.RawType or pl.Name).AssetId)
+		add_id(BssIcons.GetFieldIcon(pl.Field).AssetId)
+	end
+
+	if payload.FieldGather then
+		for i = 1, math.min(4, #payload.FieldGather) do
+			add_id(BssIcons.GetFieldIcon(payload.FieldGather[i].Field).AssetId)
+		end
+	end
+
+	if payload.TopBees then
+		for i = 1, math.min(6, #payload.TopBees) do
+			const b = payload.TopBees[i]
+			if b.Kind == "Bee" then
+				const vis = BssIcons.GetBeeVisual(b.Key, b.GiftedCount > 0)
+				add_id(vis.ThumbId or vis.FaceId)
+			else
+				add_id(BssIcons.GetSourceIcon(b.Key).AssetId)
+			end
+		end
+	end
+
+	return ids
+end
+
+const function draw_time_grid_labels(
 	c: PngCanvas.Canvas,
 	px: number,
 	py: number,
@@ -127,742 +346,1345 @@ const function draw_time_axis(
 	const span = math.max(1, t_end - t_start)
 	for i = 0, ticks do
 		const frac = i / ticks
-		const x = px + math.floor(frac * pw)
-		PngCanvas.FillRect(c, x, py, 1, 4, C.GRID_BOLD)
-		const label = format_hm(t_start + frac * span)
-		const lx = if i == 0
-			then x
-			elseif i == ticks then x - PngCanvas.TextWidth(label, 1)
-			else x - math.floor(PngCanvas.TextWidth(label, 1) / 2)
-		PngCanvas.DrawText(c, lx, py + 7, label, C.DIM, 1)
+		const x = px + frac * pw
+		const lbl = format_hm(t_start + frac * span)
+		if i == 0 then
+			PngCanvas.DrawFontText(c, x, py, lbl, C.DIM, "xs")
+		elseif i == ticks then
+			PngCanvas.DrawFontTextRight(c, x, py, lbl, C.DIM, "xs")
+		else
+			PngCanvas.DrawFontTextCenter(c, x, py, lbl, C.DIM, "xs")
+		end
 	end
 end
 
-const function CollectNeededAssetIds(payload: GraphPayload): { string }
-	const ids: { string } = {}
-	const function add_id(id: string?)
-		if id and id ~= "" then
-			table.insert(ids, id)
+const function draw_plot_bg(c: PngCanvas.Canvas, px: number, py: number, pw: number, ph: number, ticks: number)
+	PngCanvas.DrawRoundedRectAA(c, px, py, pw, ph, 4, C.CARD_DARK, C.BORDER)
+	for i = 1, ticks - 1 do
+		const gx = math.floor(px + i * pw / ticks + 0.5)
+		PngCanvas.FillRect(c, gx, py + 1, 1, ph - 2, C.GRID)
+	end
+end
+
+const function draw_buff_label_cell(
+	c: PngCanvas.Canvas,
+	x: number,
+	cy: number,
+	icon_spec: BssIcons.IconSpec,
+	label: string,
+	fallback_col: number
+)
+	const icon_sz = 18
+	BssIcons.DrawSpecIcon(c, icon_spec, x, cy - icon_sz * 0.5, icon_sz, fallback_col)
+	PngCanvas.DrawFontText(c, x + icon_sz + 8, cy - 7, label, C.TEXT_SOFT, "sm")
+end
+
+-- Compute sliding-window highlights & longest stretches directly from samples
+const function compute_highlights(samples: { GraphSample }, hour_earned: number, hour_durs: { number })
+	const n = #samples
+	const gather_sec = math.max(0, hour_durs[1] or 0)
+	const gather_hph = if gather_sec >= 10 then hour_earned / (gather_sec / 3600) else 0
+
+	-- Best 10 minutes (600s sliding window)
+	local best10_honey = 0
+	local best10_ts: number? = nil
+	if n >= 2 then
+		local j = 1
+		for i = 1, n do
+			while j < i and samples[i].Time - samples[j].Time > 600 do
+				j += 1
+			end
+			const gain = math.max(0, samples[i].CumHoney - samples[j].CumHoney)
+			if gain > best10_honey then
+				best10_honey = gain
+				best10_ts = samples[i].Time
+			end
 		end
+	elseif n == 1 then
+		best10_honey = samples[1].CumHoney
+		best10_ts = samples[1].Time
 	end
 
-	-- Buff uptime & summary icons
-	for _, bname in
-		{
-			"Red Boost",
-			"Blue Boost",
-			"Precision",
-			"Haste",
-			"Focus",
-			"Flame Heat",
-			"Melody",
-			"Baby Love",
-			"Brown Bear Morph",
-			"Wealth Clock",
-			"Balloon Blessing",
-			"Bubble Bloat",
-			"Puffshroom Blessing",
-		}
-	do
-		add_id(BssIcons.GetBuffIcon(bname).AssetId)
-	end
-	add_id(BssIcons.GetPassiveIcon("Scorching Star").AssetId)
+	-- Longest Gather (state 1) & Other (state 3) continuous stretch
+	local long_gather = 0
+	local long_gather_ts: number? = nil
+	local long_other = 0
+	local long_other_ts: number? = nil
 
-	-- Nectars
-	for _, n in { "Comforting", "Motivating", "Satisfying", "Refreshing", "Invigorating" } do
-		add_id(BssIcons.GetNectarIcon(n).AssetId)
-	end
-
-	-- Planters & fields
-	for _, pl in payload.Planters do
-		add_id(BssIcons.GetPlanterIcon(pl.RawType or pl.Name).AssetId)
-		add_id(BssIcons.GetFieldIcon(pl.Field).AssetId)
-	end
-
-	-- Top Bees & Passives
-	if payload.TopBees then
-		for i = 1, math.min(5, #payload.TopBees) do
-			const b = payload.TopBees[i]
-			if b.Kind == "Bee" then
-				const vis = BssIcons.GetBeeVisual(b.Key, b.GiftedCount > 0)
-				add_id(vis.ThumbId or vis.FaceId)
-			else
-				add_id(BssIcons.GetSourceIcon(b.Key).AssetId)
+	if n >= 1 then
+		local run_state = samples[1].State
+		local run_start = samples[1].Time
+		for i = 2, n + 1 do
+			const cur_st = if i <= n then samples[i].State else -1
+			if cur_st ~= run_state then
+				const end_t = if i <= n then samples[i].Time else samples[n].Time + 10
+				const dur = math.max(0, end_t - run_start)
+				if run_state == 1 and dur > long_gather then
+					long_gather = dur
+					long_gather_ts = run_start
+				elseif run_state == 3 and dur > long_other then
+					long_other = dur
+					long_other_ts = run_start
+				end
+				if i <= n then
+					run_state = cur_st
+					run_start = samples[i].Time
+				end
 			end
 		end
 	end
-	if payload.Passives then
-		for i = 1, math.min(5, #payload.Passives) do
-			add_id(BssIcons.GetPassiveIcon(payload.Passives[i].Name).AssetId)
-		end
-	end
 
-	return ids
+	return gather_hph, best10_honey, best10_ts, long_gather, long_gather_ts, long_other, long_other_ts
 end
 
 const function Render(payload: GraphPayload): string
-	const c = PngCanvas.Create(W, H)
+	const c = PngCanvas.Create(W, H, C.BG)
 	const samples = payload.Samples
 	const n = #samples
 	const t_start = payload.WindowStart
 	const t_end = math.max(t_start + 60, payload.WindowEnd)
-	const t_span = t_end - t_start
+	const t_span = math.max(1, t_end - t_start)
+
+	-- Precompute normalized X coordinates across the synchronized plot area
+	const lx = 16
+	const lw = 1044
+	const px = 178
+	const pw = 708
+	const rx = px + pw + 14
+	const r_end = lx + lw - 12
+	const ticks = 6
+
+	const sample_xs = table.create(n, 0)
+	for i = 1, n do
+		const frac = if n == 1 then 1 else math.clamp((samples[i].Time - t_start) / t_span, 0, 1)
+		sample_xs[i] = px + 2 + frac * (pw - 4)
+	end
 
 	-- =========================================================================
-	-- CARD 1: HONEY/SEC (Top Left)
+	-- TOP HEADER BAR
 	-- =========================================================================
-	PngCanvas.DrawCard(c, 12, 12, 746, 200)
-	PngCanvas.DrawTextCenter(c, 385, 22, "HONEY/SEC", C.TEXT, 1)
+	PngCanvas.DrawFontText(c, 18, 12, "Hourly report", C.TEXT, "lg")
+	const title_w = PngCanvas.MeasureFontText("Hourly report", "lg")
+	PngCanvas.DrawFontText(c, 18 + title_w + 14, 21, format_header_date(t_start, t_end), C.MUTED, "sm")
+	PngCanvas.DrawFontTextRight(c, W - 18, 21, payload.PlayerName, C.MUTED, "sm")
 
-	const h_x, h_y, h_w, h_h = 74, 38, 668, 148
-	PngCanvas.FillRect(c, h_x, h_y, h_w, h_h, C.CARD_DARK)
-	PngCanvas.StrokeRect(c, h_x, h_y, h_w, h_h, C.BORDER)
+	-- =========================================================================
+	-- 5 KPI SUMMARY CARDS (y = 50..134)
+	-- =========================================================================
+	const kpi_y = 50
+	const kpi_h = 84
+	const kpi_gap = 10
+	const kpi_w = math.floor((W - 32 - kpi_gap * 4) / 5)
+
+	const hour_earned = math.max(0, payload.HourEarned)
+	const sess_avg = math.max(0, payload.HourAvg)
+	const diff_pct = if sess_avg > 0 then ((hour_earned - sess_avg) / sess_avg) * 100 else 0
+	const is_above = diff_pct >= 0
+
+	const prev_avg = payload.PrevHourAvg
+	const avg_delta_pct = if prev_avg and prev_avg > 0 then ((sess_avg - prev_avg) / prev_avg) * 100 else nil
+
+	const start_h = payload.HourStartHoney or math.max(0, payload.CurrentHoney - hour_earned)
+	const cur_gain_pct = if start_h > 0 then (hour_earned / start_h) * 100 else 0
+
+	-- Card 1: Honey this hour
+	const k1x = 16
+	PngCanvas.DrawCard(c, k1x, kpi_y, kpi_w, kpi_h)
+	PngCanvas.DrawFontText(c, k1x + 14, kpi_y + 10, "Honey this hour", C.MUTED, "xs")
+	const k1_col = if is_above then C.KPI_GREEN else C.KPI_RED
+	if is_above then
+		PngCanvas.DrawTriangleAA(c, k1x + 20, kpi_y + 38, k1x + 14, kpi_y + 49, k1x + 26, kpi_y + 49, k1_col)
+	else
+		PngCanvas.DrawTriangleAA(c, k1x + 14, kpi_y + 38, k1x + 26, kpi_y + 38, k1x + 20, kpi_y + 49, k1_col)
+	end
+	PngCanvas.DrawFontText(c, k1x + 31, kpi_y + 29, format_num_lower(hour_earned), k1_col, "lg")
+	if sess_avg > 0 then
+		const pct_s = `{math.floor(math.abs(diff_pct) + 0.5)}% {if is_above then "above" else "below"}`
+		PngCanvas.DrawFontText(c, k1x + 14, kpi_y + 62, pct_s, k1_col, "xs")
+		const pw1 = PngCanvas.MeasureFontText(pct_s, "xs")
+		PngCanvas.DrawFontText(c, k1x + 14 + pw1 + 4, kpi_y + 62, "the session average", C.DIM, "xs")
+	else
+		PngCanvas.DrawFontText(c, k1x + 14, kpi_y + 62, "first hour of session", C.DIM, "xs")
+	end
+
+	-- Card 2: Session average
+	const k2x = k1x + kpi_w + kpi_gap
+	PngCanvas.DrawCard(c, k2x, kpi_y, kpi_w, kpi_h)
+	PngCanvas.DrawFontText(c, k2x + 14, kpi_y + 10, "Session average", C.MUTED, "xs")
+	PngCanvas.DrawFontText(c, k2x + 14, kpi_y + 29, `{format_num_lower(sess_avg)}/h`, C.KPI_PURPLE, "lg")
+	if avg_delta_pct ~= nil then
+		const sign_s = if avg_delta_pct >= 0 then "+" else ""
+		const ds = string.format("%s%.0f%%", sign_s, avg_delta_pct)
+		const dcol = if avg_delta_pct >= 0 then C.KPI_GREEN else C.KPI_RED
+		PngCanvas.DrawFontText(c, k2x + 14, kpi_y + 62, ds, dcol, "xs")
+		const dw = PngCanvas.MeasureFontText(ds, "xs")
+		PngCanvas.DrawFontText(c, k2x + 14 + dw + 4, kpi_y + 62, "in the last hour", C.DIM, "xs")
+	else
+		PngCanvas.DrawFontText(c, k2x + 14, kpi_y + 62, "average pace this session", C.DIM, "xs")
+	end
+
+	-- Card 3: Session honey
+	const k3x = k2x + kpi_w + kpi_gap
+	PngCanvas.DrawCard(c, k3x, kpi_y, kpi_w, kpi_h)
+	PngCanvas.DrawFontText(c, k3x + 14, kpi_y + 10, "Session honey", C.MUTED, "xs")
+	PngCanvas.DrawFontText(c, k3x + 14, kpi_y + 29, format_num_lower(payload.SessionHoney), C.KPI_AMBER, "lg")
+	PngCanvas.DrawFontText(c, k3x + 14, kpi_y + 62, `in {format_dur_short(payload.SessionTime)}`, C.DIM, "xs")
+
+	-- Card 4: Current honey
+	const k4x = k3x + kpi_w + kpi_gap
+	PngCanvas.DrawCard(c, k4x, kpi_y, kpi_w, kpi_h)
+	PngCanvas.DrawFontText(c, k4x + 14, kpi_y + 10, "Current honey", C.MUTED, "xs")
+	PngCanvas.DrawFontText(c, k4x + 14, kpi_y + 29, format_num_lower(payload.CurrentHoney), C.KPI_GOLD, "lg")
+	PngCanvas.DrawFontText(
+		c,
+		k4x + 14,
+		kpi_y + 62,
+		string.format("+%.1f%%", math.min(999.9, cur_gain_pct)),
+		C.KPI_GREEN,
+		"xs"
+	)
+
+	-- Card 5: In a day at this pace
+	const k5x = k4x + kpi_w + kpi_gap
+	const k5w = W - 16 - k5x
+	PngCanvas.DrawCard(c, k5x, kpi_y, k5w, kpi_h)
+	PngCanvas.DrawFontText(c, k5x + 14, kpi_y + 10, "In a day at this pace", C.MUTED, "xs")
+	PngCanvas.DrawFontText(c, k5x + 14, kpi_y + 29, format_num_lower(sess_avg * 24), C.TEXT, "lg")
+	PngCanvas.DrawFontText(c, k5x + 14, kpi_y + 62, "24 hours at the session average", C.DIM, "xs")
+
+	-- =========================================================================
+	-- LEFT MAIN PANEL (x = 16..1060, y = 144..1424)
+	-- =========================================================================
+	PngCanvas.DrawCard(c, lx, 144, lw, 1280)
+
+	draw_time_grid_labels(c, px, 150, pw, t_start, t_end, ticks)
+
+	-- -------------------------------------------------------------------------
+	-- 1. ACTIVITY TIMELINE BAR (y = 166..188)
+	-- -------------------------------------------------------------------------
+	const act_y = 166
+	const act_h = 22
+	PngCanvas.DrawFontText(c, 28, act_y + 4, "Activity", C.TEXT_SOFT, "sb")
+	draw_plot_bg(c, px, act_y, pw, act_h, ticks)
+
+	if n >= 1 then
+		local seg_st = samples[1].State
+		local seg_t0 = samples[1].Time
+		for i = 2, n + 1 do
+			const cur_st = if i <= n then samples[i].State else -1
+			if cur_st ~= seg_st then
+				const seg_t1 = if i <= n then samples[i].Time else math.min(t_end, samples[n].Time + 10)
+				const f0 = math.clamp((seg_t0 - t_start) / t_span, 0, 1)
+				const f1 = math.clamp((seg_t1 - t_start) / t_span, f0, 1)
+				const x0 = px + 2 + f0 * (pw - 4)
+				const x1 = math.max(x0 + 2, px + 2 + f1 * (pw - 4))
+				const sw_bar = x1 - x0
+				const col = state_color(seg_st)
+				PngCanvas.DrawRoundedRectAA(c, x0, act_y + 3, sw_bar, act_h - 6, 3, col, nil, 220)
+				if sw_bar >= 36 then
+					const d_lbl = format_mmss(seg_t1 - seg_t0)
+					const txt_col = if seg_st == 3 then C.TEXT else 0x0B0F14
+					PngCanvas.DrawFontTextCenter(c, x0 + sw_bar * 0.5, act_y + 4, d_lbl, txt_col, "xs")
+				end
+				if i <= n then
+					seg_st = cur_st
+					seg_t0 = samples[i].Time
+				end
+			end
+		end
+	end
+	const conv_count = if payload.Conversions then #payload.Conversions else 0
+	const conv_lbl = if conv_count == 1 then "1 conversion" else `{conv_count} conversions`
+	PngCanvas.DrawFontText(c, rx, act_y + 4, conv_lbl, C.TEXT_SOFT, "sb")
+
+	-- -------------------------------------------------------------------------
+	-- 2. FIELD TIMELINE BAR (y = 194..214)
+	-- -------------------------------------------------------------------------
+	const fld_y = 194
+	const fld_h = 20
+	PngCanvas.DrawFontText(c, 28, fld_y + 3, "Field", C.TEXT_SOFT, "sb")
+	draw_plot_bg(c, px, fld_y, pw, fld_h, ticks)
+
+	if n >= 1 then
+		local cur_f: string? = samples[1].Field
+		local f_t0 = samples[1].Time
+		for i = 2, n + 1 do
+			const nf: string? = if i <= n then samples[i].Field else "__END__"
+			if nf ~= cur_f then
+				if cur_f and cur_f ~= "" then
+					const f_t1 = if i <= n then samples[i].Time else math.min(t_end, samples[n].Time + 10)
+					const u0 = math.clamp((f_t0 - t_start) / t_span, 0, 1)
+					const u1 = math.clamp((f_t1 - t_start) / t_span, u0, 1)
+					const x0 = px + 2 + u0 * (pw - 4)
+					const x1 = math.max(x0 + 2, px + 2 + u1 * (pw - 4))
+					const fcol = FIELD_COLORS[cur_f] or C.GATHER
+					PngCanvas.DrawRoundedRectAA(c, x0, fld_y + 3, x1 - x0, fld_h - 6, 3, fcol, nil, 155)
+					if x1 - x0 >= 90 then
+						BssIcons.DrawSpecIcon(c, BssIcons.GetFieldIcon(cur_f), x0 + 4, fld_y + 3, 14, fcol)
+						PngCanvas.DrawFontText(
+							c,
+							x0 + 22,
+							fld_y + 3,
+							truncate_px(cur_f, x1 - x0 - 26, "xs"),
+							C.TEXT,
+							"xs"
+						)
+					end
+				end
+				if i <= n then
+					cur_f = nf
+					f_t0 = samples[i].Time
+				end
+			end
+		end
+	end
+	if payload.FieldGather and #payload.FieldGather > 0 then
+		const top_f = payload.FieldGather[1]
+		PngCanvas.DrawFontText(c, rx, fld_y + 3, truncate_px(top_f.Field, r_end - rx, "xs"), C.MUTED, "xs")
+	end
+
+	-- -------------------------------------------------------------------------
+	-- 3. FIELD BOOST TRACK (y = 220..250)
+	-- -------------------------------------------------------------------------
+	const fb_y = 220
+	const fb_h = 30
+	PngCanvas.DrawFontText(c, 28, fb_y + 7, "Field Boost", C.TEXT_SOFT, "sb")
+	draw_plot_bg(c, px, fb_y, pw, fb_h, ticks)
+
+	local fb_up = 0
+	local fb_max = 0
+	local fb_max_cnt = 0
+	const fb_ys = table.create(n, fb_y + fb_h - 2)
+	for i = 1, n do
+		const v = math.clamp(samples[i].FieldBoost or 0, 0, 4)
+		if v > 0 then
+			fb_up += 1
+		end
+		if v > fb_max then
+			fb_max = v
+		end
+		fb_ys[i] = fb_y + fb_h - 2 - (v / 4) * (fb_h - 6)
+	end
+	if fb_max > 0 then
+		for i = 1, n do
+			if math.floor((samples[i].FieldBoost or 0) + 0.5) == math.floor(fb_max + 0.5) then
+				fb_max_cnt += 1
+			end
+		end
+		PngCanvas.DrawSmoothArea(c, sample_xs, fb_ys, n, fb_y + 2, fb_y + fb_h - 2, C.CYAN, C.CYAN, 115, 28, 1.4, false)
+	end
+	const fb_up_pct = if n > 0 then fb_up / n * 100 else 0
+	PngCanvas.DrawFontText(c, rx, fb_y + 2, `{format_pct_uptime(fb_up_pct)} uptime`, C.TEXT, "sb")
+	if fb_max > 0 and n > 0 then
+		const mpct = fb_max_cnt / n * 100
+		PngCanvas.DrawFontText(c, rx, fb_y + 16, `x{math.floor(fb_max)} for {format_pct_uptime(mpct)}`, C.MUTED, "xs")
+	else
+		PngCanvas.DrawFontText(c, rx, fb_y + 16, "no boost active", C.DIM, "xs")
+	end
+
+	-- -------------------------------------------------------------------------
+	-- 4. HONEY PER SECOND (y = 260..388, height = 128)
+	-- -------------------------------------------------------------------------
+	const hps_y = 260
+	const hps_h = 128
+	PngCanvas.DrawFontText(c, 28, hps_y + 28, "Honey per second", C.TEXT_SOFT, "sb")
+	-- Mini Gather / Convert / Other legend in left gutter
+	const leg_items = {
+		{ Label = "Gather", Col = C.GATHER },
+		{ Label = "Convert", Col = C.CONVERT },
+		{ Label = "Other", Col = C.OTHER },
+	}
+	for i, lg in leg_items do
+		const ly = hps_y + 52 + (i - 1) * 15
+		PngCanvas.DrawCircleAA(c, 33, ly + 6, 3.2, lg.Col)
+		PngCanvas.DrawFontText(c, 42, ly, lg.Label, C.MUTED, "xs")
+	end
+
+	draw_plot_bg(c, px, hps_y, pw, hps_h, ticks)
 
 	local max_hps = 0
+	local peak_hps_ts: number? = nil
+	local sum_hps = 0
 	for _, s in samples do
+		sum_hps += s.HoneyPerSec
 		if s.HoneyPerSec > max_hps then
 			max_hps = s.HoneyPerSec
+			peak_hps_ts = s.Time
 		end
 	end
-	const hps_top = if max_hps > 0 then max_hps * 1.1 else 100
+	const avg_hps = if n > 0 then sum_hps / n else 0
+	const hps_top = if max_hps > 0 then max_hps * 1.12 else 100
 
-	for i = 0, 4 do
-		const gy = h_y + math.floor(i * h_h / 4)
-		PngCanvas.FillRect(c, h_x + 1, gy, h_w - 2, 1, C.GRID)
-		const val = hps_top * (1 - i / 4)
-		PngCanvas.DrawTextRight(c, h_x - 6, gy - 3, format_short(val), C.MUTED, 1)
-	end
-	for i = 1, 5 do
-		const gx = h_x + math.floor(i * h_w / 6)
-		PngCanvas.FillRect(c, gx, h_y + 1, 1, h_h - 2, C.GRID)
+	for i = 0, 3 do
+		const gy = math.floor(hps_y + 6 + i * (hps_h - 10) / 3 + 0.5)
+		PngCanvas.FillRect(c, px + 1, gy, pw - 2, 1, C.GRID)
+		const val = hps_top * (1 - i / 3)
+		if i < 3 then
+			PngCanvas.DrawFontTextRight(c, px - 6, gy - 6, format_num_lower(val, 0), C.DIM, "xs")
+		end
 	end
 
 	if n >= 1 then
-		local prev_x: number? = nil
-		local prev_y: number? = nil
-		for _, s in samples do
-			const frac = if n == 1 then 1 else math.clamp((s.Time - t_start) / t_span, 0, 1)
-			const px = h_x + 1 + math.floor(frac * (h_w - 3))
-			const py = h_y + h_h - 2 - math.floor(math.clamp(s.HoneyPerSec / hps_top, 0, 1) * (h_h - 4))
-			const line_col, fill_col = state_colors(s.State)
+		const hps_ys = table.create(n, 0)
+		const hps_cols = table.create(n, C.GATHER)
+		for i = 1, n do
+			const s = samples[i]
+			const u = math.clamp(s.HoneyPerSec / hps_top, 0, 1)
+			hps_ys[i] = hps_y + hps_h - 2 - u * (hps_h - 10)
+			hps_cols[i] = state_color(s.State)
+		end
+		PngCanvas.DrawSmoothArea(
+			c,
+			sample_xs,
+			hps_ys,
+			n,
+			hps_y + 4,
+			hps_y + hps_h - 2,
+			C.GATHER,
+			C.GATHER,
+			120,
+			18,
+			1.55,
+			true,
+			hps_cols
+		)
+	end
+	PngCanvas.DrawFontText(c, rx, hps_y + 46, `{format_num_lower(avg_hps)} average`, C.TEXT, "sb")
+	if peak_hps_ts and max_hps > 0 then
+		PngCanvas.DrawFontText(
+			c,
+			rx,
+			hps_y + 62,
+			`{format_num_lower(max_hps)} peak at {format_hm(peak_hps_ts)}`,
+			C.MUTED,
+			"xs"
+		)
+	end
 
-			if prev_x and prev_y then
-				const x0, y0 = prev_x, prev_y
-				const span_x = math.max(1, px - x0)
-				for cx = x0, px do
-					const u = (cx - x0) / span_x
-					const cy = math.floor(y0 + (py - y0) * u + 0.5)
-					const bottom = h_y + h_h - 2
-					if bottom > cy then
-						PngCanvas.FillRect(c, cx, cy, 1, bottom - cy, fill_col)
-					end
-				end
-				PngCanvas.DrawLine(c, x0, y0, px, py, line_col, 2)
-			else
-				PngCanvas.FillRect(c, px, py, 2, math.max(1, h_y + h_h - 2 - py), fill_col)
-				PngCanvas.FillRect(c, px, py, 2, 2, line_col)
-			end
-			prev_x, prev_y = px, py
+	-- -------------------------------------------------------------------------
+	-- 5. TOTAL HONEY (y = 396..466, height = 70)
+	-- -------------------------------------------------------------------------
+	const th_y = 396
+	const th_h = 70
+	PngCanvas.DrawFontText(c, 28, th_y + 27, "Total honey", C.TEXT_SOFT, "sb")
+	draw_plot_bg(c, px, th_y, pw, th_h, ticks)
+
+	local max_cum = math.max(1, hour_earned)
+	for _, s in samples do
+		if s.CumHoney > max_cum then
+			max_cum = s.CumHoney
 		end
 	end
-	draw_time_axis(c, h_x, h_y + h_h, h_w, t_start, t_end, 6)
-
-	-- =========================================================================
-	-- CARD 2: BACKPACK (Middle Left)
-	-- =========================================================================
-	PngCanvas.DrawCard(c, 12, 222, 746, 122)
-	PngCanvas.DrawTextCenter(c, 385, 232, "BACKPACK", C.TEXT, 1)
-
-	const b_x, b_y, b_w, b_h = 74, 246, 668, 74
-	PngCanvas.FillRect(c, b_x, b_y, b_w, b_h, C.CARD_DARK)
-	PngCanvas.StrokeRect(c, b_x, b_y, b_w, b_h, C.BORDER)
+	const cum_top = max_cum * 1.08
 
 	for i = 0, 2 do
-		const gy = b_y + math.floor(i * b_h / 2)
-		PngCanvas.FillRect(c, b_x + 1, gy, b_w - 2, 1, C.GRID)
-		const pct = 100 - i * 50
-		PngCanvas.DrawTextRight(c, b_x - 6, gy - 3, `{pct}%`, C.MUTED, 1)
-	end
-	for i = 1, 5 do
-		const gx = b_x + math.floor(i * b_w / 6)
-		PngCanvas.FillRect(c, gx, b_y + 1, 1, b_h - 2, C.GRID)
-	end
-
-	const ramp = PngCanvas.BAG_RAMP
-	if n >= 1 then
-		local prev_x: number? = nil
-		local prev_y: number? = nil
-		for _, s in samples do
-			const frac = if n == 1 then 1 else math.clamp((s.Time - t_start) / t_span, 0, 1)
-			const px = b_x + 1 + math.floor(frac * (b_w - 3))
-			const pct = math.clamp(s.BagPct, 0, 100)
-			const py = b_y + b_h - 2 - math.floor(pct / 100 * (b_h - 4))
-			const ramp_idx = math.clamp(math.floor(pct / 100 * (#ramp - 1) + 1.5), 1, #ramp)
-			const top_col = ramp[ramp_idx]
-
-			if prev_x and prev_y then
-				const x0, y0 = prev_x, prev_y
-				const span_x = math.max(1, px - x0)
-				const bottom = b_y + b_h - 2
-				for cx = x0, px do
-					const u = (cx - x0) / span_x
-					const cy = math.floor(y0 + (py - y0) * u + 0.5)
-					for fy = cy, bottom - 1 do
-						const rel = 1 - (fy - b_y) / math.max(1, b_h - 2)
-						const ci = math.clamp(math.floor(rel * (#ramp - 1) + 1.5), 1, #ramp)
-						PngCanvas.SetPx(c, cx, fy, ramp[ci])
-					end
-				end
-				PngCanvas.DrawLine(c, x0, y0, px, py, top_col, 1)
-			else
-				PngCanvas.FillRect(c, px, py, 2, math.max(1, b_y + b_h - 2 - py), top_col)
-			end
-			prev_x, prev_y = px, py
+		const gy = math.floor(th_y + 6 + i * (th_h - 10) / 2 + 0.5)
+		PngCanvas.FillRect(c, px + 1, gy, pw - 2, 1, C.GRID)
+		if i == 0 then
+			PngCanvas.DrawFontTextRight(c, px - 6, gy - 6, format_num_lower(start_h + cum_top), C.DIM, "xs")
+		elseif i == 2 then
+			PngCanvas.DrawFontTextRight(c, px - 6, gy - 6, format_num_lower(start_h), C.DIM, "xs")
 		end
 	end
-	draw_time_axis(c, b_x, b_y + b_h, b_w, t_start, t_end, 6)
 
-	-- =========================================================================
-	-- CARD 3: BUFF UPTIME (Bottom Left — with REAL BSS Buff Icons!)
-	-- =========================================================================
-	PngCanvas.DrawCard(c, 12, 354, 746, 394)
-	PngCanvas.DrawTextCenter(c, 385, 364, "BUFF UPTIME", C.TEXT, 1)
+	if n >= 1 then
+		const cum_ys = table.create(n, 0)
+		for i = 1, n do
+			const u = math.clamp(samples[i].CumHoney / cum_top, 0, 1)
+			cum_ys[i] = th_y + th_h - 2 - u * (th_h - 10)
+		end
+		PngCanvas.DrawSmoothArea(
+			c,
+			sample_xs,
+			cum_ys,
+			n,
+			th_y + 4,
+			th_y + th_h - 2,
+			C.GATHER,
+			C.GATHER,
+			88,
+			12,
+			1.6,
+			true
+		)
+	end
+	PngCanvas.DrawFontText(c, rx, th_y + 24, `+{format_num_lower(hour_earned)}`, C.KPI_GREEN, "sb")
+	PngCanvas.DrawFontText(c, rx, th_y + 40, "this hour", C.MUTED, "xs")
 
-	const u_x, u_w = 74, 668
-	const track_y0 = 380
+	-- -------------------------------------------------------------------------
+	-- 6. BACKPACK (y = 474..576, height = 102)
+	-- -------------------------------------------------------------------------
+	const bag_y = 474
+	const bag_h = 102
+	PngCanvas.DrawFontText(c, 28, bag_y + 43, "Backpack", C.TEXT_SOFT, "sb")
+	draw_plot_bg(c, px, bag_y, pw, bag_h, ticks)
 
-	type WaveTrack = {
+	for i = 0, 2 do
+		const gy = math.floor(bag_y + 4 + i * (bag_h - 8) / 2 + 0.5)
+		PngCanvas.FillRect(c, px + 1, gy, pw - 2, 1, C.GRID)
+		PngCanvas.DrawFontTextRight(c, px - 6, gy - 6, `{100 - i * 50}%`, C.DIM, "xs")
+	end
+
+	local full_secs = 0
+	local full_gather_secs = 0
+	if n >= 1 then
+		const bag_ys = table.create(n, 0)
+		for i = 1, n do
+			const s = samples[i]
+			const pct = math.clamp(s.BagPct, 0, 100)
+			bag_ys[i] = bag_y + bag_h - 2 - (pct / 100) * (bag_h - 6)
+			if pct >= 95 then
+				const dt = if i < n then math.clamp(samples[i + 1].Time - s.Time, 1, 30) else 10
+				full_secs += dt
+				if s.State == 1 then
+					full_gather_secs += dt
+				end
+			end
+		end
+		PngCanvas.DrawBackpackArea(c, sample_xs, bag_ys, n, bag_y + 4, bag_y + bag_h - 2)
+	end
+	PngCanvas.DrawFontText(c, rx, bag_y + 36, `{format_dur_short(full_secs)} full`, C.TEXT, "sb")
+	PngCanvas.DrawFontText(c, rx, bag_y + 52, `{format_dur_short(full_gather_secs)} while gathering`, C.MUTED, "xs")
+
+	draw_time_grid_labels(c, px, 581, pw, t_start, t_end, ticks)
+	PngCanvas.FillRect(c, lx + 12, 598, lw - 24, 1, C.BORDER)
+
+	-- -------------------------------------------------------------------------
+	-- 7. BOOSTS (Red Boost + Blue Boost overlaid, y = 605..677, height = 72)
+	-- -------------------------------------------------------------------------
+	const bst_y = 605
+	const bst_h = 72
+	draw_buff_label_cell(c, 28, bst_y + bst_h * 0.5, BssIcons.GetBuffIcon("Red Boost"), "Boosts", C.RED)
+	draw_plot_bg(c, px, bst_y, pw, bst_h, ticks)
+
+	local rb_up, rb_max, bb_up, bb_max = 0, 0, 0, 0
+	if n >= 1 then
+		const red_ys = table.create(n, 0)
+		const blue_ys = table.create(n, 0)
+		for i = 1, n do
+			const s = samples[i]
+			const rb = math.clamp(s.RedBoost, 0, 10)
+			const bb = math.clamp(s.BlueBoost, 0, 10)
+			if rb > 0 then
+				rb_up += 1
+			end
+			if rb >= 10 then
+				rb_max += 1
+			end
+			if bb > 0 then
+				bb_up += 1
+			end
+			if bb >= 10 then
+				bb_max += 1
+			end
+			red_ys[i] = bst_y + bst_h - 2 - (rb / 10) * (bst_h - 8)
+			blue_ys[i] = bst_y + bst_h - 2 - (bb / 10) * (bst_h - 8)
+		end
+		PngCanvas.DrawSmoothArea(
+			c,
+			sample_xs,
+			blue_ys,
+			n,
+			bst_y + 4,
+			bst_y + bst_h - 2,
+			C.BLUE,
+			C.BLUE,
+			76,
+			12,
+			1.35,
+			true
+		)
+		PngCanvas.DrawSmoothArea(
+			c,
+			sample_xs,
+			red_ys,
+			n,
+			bst_y + 4,
+			bst_y + bst_h - 2,
+			C.RED,
+			C.RED,
+			86,
+			14,
+			1.45,
+			true
+		)
+	end
+	PngCanvas.DrawFontText(c, rx + 58, bst_y + 10, "uptime", C.DIM, "xs")
+	PngCanvas.DrawFontTextRight(c, r_end, bst_y + 10, "x10", C.DIM, "xs")
+	PngCanvas.DrawCircleAA(c, rx + 5, bst_y + 32, 3.2, C.BLUE)
+	PngCanvas.DrawFontText(c, rx + 13, bst_y + 26, "Blue", C.TEXT_SOFT, "xs")
+	PngCanvas.DrawFontText(
+		c,
+		rx + 58,
+		bst_y + 26,
+		format_pct_uptime(if n > 0 then bb_up / n * 100 else 0),
+		C.TEXT,
+		"sb"
+	)
+	PngCanvas.DrawFontTextRight(
+		c,
+		r_end,
+		bst_y + 26,
+		format_pct_uptime(if n > 0 then bb_max / n * 100 else 0),
+		C.MUTED,
+		"xs"
+	)
+	PngCanvas.DrawCircleAA(c, rx + 5, bst_y + 50, 3.2, C.RED)
+	PngCanvas.DrawFontText(c, rx + 13, bst_y + 44, "Red", C.TEXT_SOFT, "xs")
+	PngCanvas.DrawFontText(
+		c,
+		rx + 58,
+		bst_y + 44,
+		format_pct_uptime(if n > 0 then rb_up / n * 100 else 0),
+		C.TEXT,
+		"sb"
+	)
+	PngCanvas.DrawFontTextRight(
+		c,
+		r_end,
+		bst_y + 44,
+		format_pct_uptime(if n > 0 then rb_max / n * 100 else 0),
+		C.MUTED,
+		"xs"
+	)
+
+	-- -------------------------------------------------------------------------
+	-- 8. BALLOON POLLEN (y = 685..731, height = 46)
+	-- -------------------------------------------------------------------------
+	const bp_y = 685
+	const bp_h = 46
+	draw_buff_label_cell(c, 28, bp_y + bp_h * 0.5, BssIcons.GetBuffIcon("Balloon Blessing"), "Balloon Pollen", C.BLUE)
+	draw_plot_bg(c, px, bp_y, pw, bp_h, ticks)
+
+	local max_bp, sum_bp = 0, 0
+	for _, s in samples do
+		const v = math.max(0, s.BalloonPollen or 0)
+		sum_bp += v
+		if v > max_bp then
+			max_bp = v
+		end
+	end
+	const avg_bp = if n > 0 then sum_bp / n else 0
+	if n >= 1 and max_bp > 0 then
+		const bp_top = max_bp * 1.08
+		const bp_ys = table.create(n, 0)
+		for i = 1, n do
+			bp_ys[i] = bp_y + bp_h - 2 - math.clamp((samples[i].BalloonPollen or 0) / bp_top, 0, 1) * (bp_h - 6)
+		end
+		PngCanvas.DrawSmoothArea(
+			c,
+			sample_xs,
+			bp_ys,
+			n,
+			bp_y + 3,
+			bp_y + bp_h - 2,
+			C.SESS_BLUE,
+			C.SESS_BLUE,
+			88,
+			12,
+			1.4,
+			true
+		)
+	end
+	PngCanvas.DrawFontText(c, rx, bp_y + 8, `{format_num_lower(avg_bp)} average`, C.TEXT, "sb")
+	PngCanvas.DrawFontText(c, rx, bp_y + 24, `{format_num_lower(max_bp)} peak`, C.MUTED, "xs")
+
+	-- -------------------------------------------------------------------------
+	-- 9..15. WAVEFORM BUFF TRACKS (Haste, Focus, Precision, Inspire, Bomb Combo, Balloon Aura, Flame Heat)
+	-- -------------------------------------------------------------------------
+	-- Determine whether Flame Heat or Bubble Bloat should be shown on the Heat/Bloat slot
+	local has_any_flame = false
+	local has_any_bloat = false
+	for _, s in samples do
+		if (s.FlameHeat or 0) > 0 then
+			has_any_flame = true
+		end
+		if (s.BubbleBloat or 0) > 0 then
+			has_any_bloat = true
+		end
+	end
+	const show_bloat_track = (not has_any_flame) and has_any_bloat
+
+	type WaveSpec = {
 		IconBuff: string,
 		Label: string,
-		MaxVal: number,
 		Color: number,
-		Fill: number,
-		Color2: number?,
+		MaxVal: number,
+		DynamicMax: boolean?,
+		Height: number,
+		ShowAtMax: boolean?,
+		IsMult: boolean?,
+		MinBase: number?,
+		AddTicksAfter: boolean?,
 		Getter: (GraphSample) -> number,
-		Getter2: ((GraphSample) -> number)?,
 	}
 
-	const wave_tracks: { WaveTrack } = {
-		{
-			IconBuff = "Red Boost",
-			Label = "BOOST",
-			MaxVal = 10,
-			Color = C.RED,
-			Fill = C.RED_FILL,
-			Color2 = C.BLUE,
-			Getter = function(s)
-				return s.RedBoost
-			end,
-			Getter2 = function(s)
-				return s.BlueBoost
-			end,
-		},
-		{
-			IconBuff = "Precision",
-			Label = "PREC",
-			MaxVal = 10,
-			Color = C.RED,
-			Fill = C.RED_FILL,
-			Getter = function(s)
-				return s.Precision
-			end,
-		},
+	const wave_specs: { WaveSpec } = {
 		{
 			IconBuff = "Haste",
-			Label = "HASTE",
-			MaxVal = 10,
+			Label = "Haste",
 			Color = C.WHITE,
-			Fill = C.WHITE_FILL,
+			MaxVal = 10,
+			Height = 46,
+			ShowAtMax = true,
 			Getter = function(s)
 				return s.Haste
 			end,
 		},
 		{
 			IconBuff = "Focus",
-			Label = "FOCUS",
-			MaxVal = 10,
+			Label = "Focus",
 			Color = C.GREEN,
-			Fill = C.GREEN_FILL,
+			MaxVal = 10,
+			Height = 46,
+			ShowAtMax = true,
+			AddTicksAfter = true,
 			Getter = function(s)
 				return s.Focus
 			end,
 		},
 		{
-			IconBuff = "Flame Heat",
-			Label = "HEAT",
-			MaxVal = 100,
-			Color = C.ORANGE,
-			Fill = C.ORANGE_FILL,
+			IconBuff = "Precision",
+			Label = "Precision",
+			Color = C.PURPLE,
+			MaxVal = 10,
+			Height = 46,
+			ShowAtMax = true,
 			Getter = function(s)
-				return s.FlameOrBloat
+				return s.Precision
 			end,
 		},
+		{
+			IconBuff = "Inspire",
+			Label = "Inspire",
+			Color = C.YELLOW,
+			MaxVal = 10,
+			DynamicMax = true,
+			Height = 44,
+			Getter = function(s)
+				return s.Inspire or 0
+			end,
+		},
+		{
+			IconBuff = "Bomb Combo",
+			Label = "Bomb Combo",
+			Color = C.SILVER,
+			MaxVal = 10,
+			Height = 44,
+			ShowAtMax = true,
+			Getter = function(s)
+				return s.BombCombo or 0
+			end,
+		},
+		{
+			IconBuff = "Balloon Aura",
+			Label = "Balloon Aura",
+			Color = C.CYAN,
+			MaxVal = 10,
+			Height = 42,
+			Getter = function(s)
+				return s.BalloonAura or 0
+			end,
+		},
+		if show_bloat_track
+			then {
+				IconBuff = "Bubble Bloat",
+				Label = "Bubble Bloat",
+				Color = C.BLUE,
+				MaxVal = 6.0,
+				MinBase = 1.0,
+				Height = 50,
+				IsMult = true,
+				AddTicksAfter = true,
+				Getter = function(s)
+					return s.BubbleBloat or 0
+				end,
+			}
+			else {
+				IconBuff = "Flame Heat",
+				Label = "Flame Heat",
+				Color = C.RED,
+				MaxVal = 2.0,
+				MinBase = 1.0,
+				Height = 50,
+				IsMult = true,
+				AddTicksAfter = true,
+				Getter = function(s)
+					return s.FlameHeat or 0
+				end,
+			},
 	}
 
-	const wave_h = 46
-	const wave_gap = 6
-	local cur_y = track_y0
+	local cur_y = 739
+	for _, ws in wave_specs do
+		const wh = ws.Height
+		draw_buff_label_cell(c, 28, cur_y + wh * 0.5, BssIcons.GetBuffIcon(ws.IconBuff), ws.Label, ws.Color)
+		draw_plot_bg(c, px, cur_y, pw, wh, ticks)
 
-	for _, tr in wave_tracks do
-		PngCanvas.FillRect(c, u_x, cur_y, u_w, wave_h, C.CARD_DARK)
-		PngCanvas.StrokeRect(c, u_x, cur_y, u_w, wave_h, C.BORDER)
-		for g = 1, 5 do
-			PngCanvas.FillRect(c, u_x + math.floor(g * u_w / 6), cur_y + 1, 1, wave_h - 2, C.GRID)
-		end
-
-		local sum1, sum2 = 0, 0
-		for _, s in samples do
-			sum1 += tr.Getter(s)
-			if tr.Getter2 then
-				sum2 += tr.Getter2(s)
+		local active_n = 0
+		local active_sum = 0
+		local peak_v = 0
+		local max_cnt = 0
+		for i = 1, n do
+			const v = math.max(0, ws.Getter(samples[i]))
+			if v > 0 then
+				active_n += 1
+				active_sum += v
+			end
+			if v > peak_v then
+				peak_v = v
+			end
+			if ws.ShowAtMax and v >= ws.MaxVal - 0.01 then
+				max_cnt += 1
 			end
 		end
-		const avg1 = if n > 0 then sum1 / n else 0
-		const avg2 = if n > 0 and tr.Getter2 then sum2 / n else 0
 
-		-- Real BSS Buff Icon + Avg readout on left
-		const drew = BssIcons.DrawSpecIcon(c, BssIcons.GetBuffIcon(tr.IconBuff), 24, cur_y + 4, 22, tr.Color)
-		if not drew then
-			PngCanvas.DrawText(c, 24, cur_y + 6, tr.Label, tr.Color, 1)
+		const eff_max = if ws.DynamicMax then math.max(ws.MaxVal, peak_v) else ws.MaxVal
+		const base_v = ws.MinBase or 0
+
+		if n >= 1 and active_n > 0 then
+			const ys = table.create(n, 0)
+			for i = 1, n do
+				const raw_v = math.max(0, ws.Getter(samples[i]))
+				local norm: number
+				if ws.IsMult then
+					-- Inactive (0) sits on baseline; active (e.g. 1.2..2.0) maps cleanly across 15%..100% height!
+					if raw_v <= 0 then
+						norm = 0
+					else
+						norm = math.clamp((raw_v - base_v) / math.max(0.01, eff_max - base_v), 0.12, 1)
+					end
+				else
+					norm = math.clamp(raw_v / math.max(1, eff_max), 0, 1)
+				end
+				ys[i] = cur_y + wh - 2 - norm * (wh - 7)
+			end
+			PngCanvas.DrawSmoothArea(
+				c,
+				sample_xs,
+				ys,
+				n,
+				cur_y + 3,
+				cur_y + wh - 2,
+				ws.Color,
+				ws.Color,
+				96,
+				14,
+				1.35,
+				true
+			)
 		end
-		const avg_str = if tr.MaxVal == 100
-			then string.format("%d%%", math.floor(avg1 + 0.5))
-			else string.format("X%.1f", avg1)
-		PngCanvas.DrawText(c, 22, cur_y + 29, avg_str, C.TEXT, 1)
-		if tr.Getter2 and tr.Color2 then
-			PngCanvas.DrawText(c, 48, cur_y + 10, string.format("%.1f", avg2), tr.Color2, 1)
+
+		const up_pct = if n > 0 then active_n / n * 100 else 0
+		const avg_active = if active_n > 0 then active_sum / active_n else 0
+		PngCanvas.DrawFontText(c, rx, cur_y + 7, `{format_pct_uptime(up_pct)} uptime`, C.TEXT, "sb")
+
+		local sub_str: string
+		if active_n == 0 then
+			sub_str = "not active"
+		elseif ws.IsMult then
+			sub_str = string.format("x%.2f avg, x%.1f peak", avg_active, peak_v)
+		elseif ws.ShowAtMax then
+			const at_max_pct = if n > 0 then max_cnt / n * 100 else 0
+			sub_str = string.format("x%.1f avg, x%d for %s", avg_active, ws.MaxVal, format_pct_uptime(at_max_pct))
 		else
-			PngCanvas.DrawText(c, 22, cur_y + 38, `0-{tr.MaxVal}`, C.DIM, 1)
+			sub_str = string.format("x%.2f avg, x%d peak", avg_active, math.floor(peak_v + 0.5))
 		end
+		PngCanvas.DrawFontText(c, rx, cur_y + 23, sub_str, C.MUTED, "xs")
 
-		if n >= 1 then
-			local px0: number? = nil
-			local py0: number? = nil
-			for _, s in samples do
-				const frac = if n == 1 then 1 else math.clamp((s.Time - t_start) / t_span, 0, 1)
-				const px = u_x + 1 + math.floor(frac * (u_w - 3))
-				const val = math.clamp(tr.Getter(s) / tr.MaxVal, 0, 1)
-				const py = cur_y + wave_h - 2 - math.floor(val * (wave_h - 5))
-
-				if px0 and py0 then
-					const span_x = math.max(1, px - px0)
-					const bot = cur_y + wave_h - 2
-					for cx = px0, px do
-						const cy = math.floor(py0 + (py - py0) * ((cx - px0) / span_x) + 0.5)
-						if bot > cy then
-							PngCanvas.FillRect(c, cx, cy, 1, bot - cy, tr.Fill)
-						end
-					end
-					PngCanvas.DrawLine(c, px0, py0, px, py, tr.Color, 1)
-				end
-				px0, py0 = px, py
-			end
-
-			if tr.Getter2 and tr.Color2 then
-				local bx0: number? = nil
-				local by0: number? = nil
-				for _, s in samples do
-					const frac = if n == 1 then 1 else math.clamp((s.Time - t_start) / t_span, 0, 1)
-					const px = u_x + 1 + math.floor(frac * (u_w - 3))
-					const val = math.clamp(tr.Getter2(s) / tr.MaxVal, 0, 1)
-					const py = cur_y + wave_h - 2 - math.floor(val * (wave_h - 5))
-
-					if bx0 and by0 then
-						PngCanvas.DrawLine(c, bx0, by0, px, py, tr.Color2, 1)
-					end
-					bx0, by0 = px, py
-				end
-			end
+		cur_y += wh + 6
+		if ws.AddTicksAfter then
+			draw_time_grid_labels(c, px, cur_y - 2, pw, t_start, t_end, ticks)
+			cur_y += 16
 		end
-
-		cur_y += wave_h + wave_gap
 	end
 
-	-- 4 binary buff bar rows with REAL BSS icons
-	type BarTrack = {
+	PngCanvas.FillRect(c, lx + 12, cur_y, lw - 24, 1, C.BORDER)
+	cur_y += 8
+
+	-- -------------------------------------------------------------------------
+	-- 16..21. MARK & BINARY BUFF STRIPS (Honey Mark, Pollen Mark, Melody, Bear Morph, Baby Love, SSA)
+	-- -------------------------------------------------------------------------
+	type StripSpec = {
 		Spec: BssIcons.IconSpec,
 		Label: string,
 		Color: number,
-		Getter: (GraphSample) -> boolean,
+		MaxStacks: number,
+		Getter: (GraphSample) -> number,
 	}
 
-	const bar_tracks: { BarTrack } = {
+	const strips: { StripSpec } = {
 		{
-			Spec = BssIcons.GetBuffIcon("Melody"),
-			Label = "MELODY",
-			Color = C.SILVER,
+			Spec = BssIcons.GetBuffIcon("Honey Mark"),
+			Label = "Honey Mark",
+			Color = C.YELLOW,
+			MaxStacks = 3,
 			Getter = function(s)
-				return s.Melody
+				return s.HoneyMark or 0
 			end,
 		},
 		{
-			Spec = BssIcons.GetBuffIcon("Baby Love"),
-			Label = "BABY",
-			Color = C.PINK,
+			Spec = BssIcons.GetBuffIcon("Pollen Mark"),
+			Label = "Pollen Mark",
+			Color = C.LIME,
+			MaxStacks = 3,
 			Getter = function(s)
-				return s.BabyLove
+				return s.PollenMark or 0
+			end,
+		},
+		{
+			Spec = BssIcons.GetBuffIcon("Melody"),
+			Label = "Melody",
+			Color = C.SILVER,
+			MaxStacks = 1,
+			Getter = function(s)
+				return if s.Melody then 1 else 0
 			end,
 		},
 		{
 			Spec = BssIcons.GetBuffIcon("Brown Bear Morph"),
-			Label = "BEAR",
+			Label = "Bear Morph",
 			Color = C.BROWN,
+			MaxStacks = 1,
 			Getter = function(s)
-				return s.BearMorph
+				return if s.BearMorph then 1 else 0
+			end,
+		},
+		{
+			Spec = BssIcons.GetBuffIcon("Baby Love"),
+			Label = "Baby Love",
+			Color = C.PINK,
+			MaxStacks = 1,
+			Getter = function(s)
+				return if s.BabyLove then 1 else 0
 			end,
 		},
 		{
 			Spec = BssIcons.GetPassiveIcon("Scorching Star"),
-			Label = "SSA",
-			Color = C.YELLOW,
+			Label = "SSA Passive",
+			Color = C.ORANGE,
+			MaxStacks = 1,
 			Getter = function(s)
-				return s.Passive
+				return if s.Passive then 1 else 0
 			end,
 		},
 	}
 
-	const bar_h = 16
-	const bar_gap = 4
-	for _, bt in bar_tracks do
-		PngCanvas.FillRect(c, u_x, cur_y, u_w, bar_h, C.CARD_DARK)
-		PngCanvas.StrokeRect(c, u_x, cur_y, u_w, bar_h, C.BORDER)
-		BssIcons.DrawSpecIcon(c, bt.Spec, 20, cur_y, 16, bt.Color)
-		PngCanvas.DrawText(c, 39, cur_y + 4, bt.Label, bt.Color, 1)
+	const strip_h = 25
+	for _, st in strips do
+		draw_buff_label_cell(c, 28, cur_y + strip_h * 0.5, st.Spec, st.Label, st.Color)
+		draw_plot_bg(c, px, cur_y, pw, strip_h, ticks)
 
+		local up_cnt = 0
 		if n >= 1 then
-			for i, s in samples do
-				if bt.Getter(s) then
-					const frac0 = if n == 1 then 0 else math.clamp((s.Time - t_start) / t_span, 0, 1)
-					const next_t = if i < n then samples[i + 1].Time else math.min(t_end, s.Time + 15)
-					const frac1 = math.clamp((next_t - t_start) / t_span, frac0, 1)
-					const x0 = u_x + 1 + math.floor(frac0 * (u_w - 3))
-					const x1 = math.max(x0 + 2, u_x + 1 + math.floor(frac1 * (u_w - 3)))
-					PngCanvas.FillRect(c, x0, cur_y + 2, x1 - x0, bar_h - 4, bt.Color)
+			for i = 1, n do
+				const v = st.Getter(samples[i])
+				if v > 0 then
+					up_cnt += 1
+					const f0 = if n == 1 then 0 else math.clamp((samples[i].Time - t_start) / t_span, 0, 1)
+					const nt = if i < n then samples[i + 1].Time else math.min(t_end, samples[i].Time + 10)
+					const f1 = math.clamp((nt - t_start) / t_span, f0, 1)
+					const x0 = px + 2 + f0 * (pw - 4)
+					const x1 = math.max(x0 + 2, px + 2 + f1 * (pw - 4))
+					const h_frac = math.clamp(v / st.MaxStacks, 0.35, 1)
+					const bh = math.max(4, math.floor((strip_h - 6) * h_frac))
+					const by = cur_y + strip_h - 3 - bh
+					PngCanvas.DrawRoundedRectAA(c, x0, by, x1 - x0, bh, 2, st.Color, nil, 215)
 				end
 			end
 		end
-
-		cur_y += bar_h + bar_gap
+		const up_pct = if n > 0 then up_cnt / n * 100 else 0
+		PngCanvas.DrawFontText(c, rx, cur_y + 5, `{format_pct_uptime(up_pct)} uptime`, C.TEXT, "sb")
+		cur_y += strip_h + 6
 	end
-	draw_time_axis(c, u_x, cur_y - bar_gap + 1, u_w, t_start, t_end, 6)
+
+	draw_time_grid_labels(c, px, cur_y - 1, pw, t_start, t_end, ticks)
+
+	-- Compact Atlas Combos & Passives footer line at very bottom of Left Panel
+	const foot_y = 1396
+	const foot_parts: { string } = {}
+	if payload.Passives and #payload.Passives > 0 then
+		for i = 1, math.min(4, #payload.Passives) do
+			const p = payload.Passives[i]
+			if p.Triggers > 0 then
+				table.insert(foot_parts, `{p.Name} {p.Triggers}x`)
+			end
+		end
+	end
+	if payload.HiveCombos and #payload.HiveCombos > 0 then
+		for i = 1, math.min(4, #payload.HiveCombos) do
+			const hc = payload.HiveCombos[i]
+			if hc.IsConditional and hc.Triggers > 0 then
+				table.insert(foot_parts, `{hc.DisplayName} {hc.Triggers}x`)
+			elseif not hc.IsConditional then
+				table.insert(foot_parts, hc.DisplayName)
+			end
+		end
+	end
+	const foot_text = if #foot_parts > 0
+		then "Active passives & combos: " .. table.concat(foot_parts, ", ")
+		else `Atlas BSS | {payload.PlayerName} | Smooth Hourly Report`
+	PngCanvas.DrawFontText(c, 28, foot_y, truncate_px(foot_text, lw - 40, "xs"), C.DIM, "xs")
 
 	-- =========================================================================
-	-- RIGHT SIDEBAR (x = 768..1068, width = 300)
+	-- RIGHT SIDEBAR (sx = 1072, sw = 392, x = 1072..1464)
 	-- =========================================================================
-	const sx = 768
-	const sw = 300
+	const sx = 1072
+	const sw = W - 16 - sx
+	const s_pad = 14
+	const s_left = sx + s_pad
+	const s_right = sx + sw - s_pad
 
-	-- CARD 4: LAST HOUR (y = 12..240)
-	PngCanvas.DrawCard(c, sx, 12, sw, 228)
-	PngCanvas.DrawTextCenter(c, sx + 150, 22, "LAST HOUR", C.TEXT, 1)
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 1: TIME (y = 144..256, height = 112)
+	-- -------------------------------------------------------------------------
+	const sb1_y, sb1_h = 144, 112
+	PngCanvas.DrawCard(c, sx, sb1_y, sw, sb1_h)
+	PngCanvas.DrawFontText(c, s_left, sb1_y + 10, "Time", C.TEXT, "md")
+	PngCanvas.DrawFontTextRight(c, s_right - 54, sb1_y + 12, "Hour", C.DIM, "xs")
+	PngCanvas.DrawFontTextRight(c, s_right, sb1_y + 12, "Session", C.DIM, "xs")
 
-	PngCanvas.DrawText(c, sx + 16, 38, "HONEY EARNED", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + sw - 16, 38, format_short(payload.HourEarned), C.TEXT, 1)
-
-	PngCanvas.DrawText(c, sx + 16, 52, "HOURLY AVG", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + sw - 16, 52, format_short(payload.HourAvg), C.GATHER, 1)
-
-	PngCanvas.DrawPie(c, sx + 56, 102, 32, payload.HourDurations)
+	PngCanvas.DrawPie(c, sx + 54, sb1_y + 68, 34, payload.HourDurations)
 
 	const hd1 = payload.HourDurations[1] or 0
 	const hd2 = payload.HourDurations[2] or 0
 	const hd3 = payload.HourDurations[3] or 0
 	const hdt = math.max(1, hd1 + hd2 + hd3)
-
-	const h_leg = {
-		{ Label = "GATHER", Dur = hd1, Pct = math.floor(hd1 / hdt * 100 + 0.5), Col = C.GATHER },
-		{ Label = "CONVERT", Dur = hd2, Pct = math.floor(hd2 / hdt * 100 + 0.5), Col = C.CONVERT },
-		{ Label = "OTHER", Dur = hd3, Pct = math.floor(hd3 / hdt * 100 + 0.5), Col = C.OTHER },
-	}
-	for i, row in h_leg do
-		const ry = 78 + (i - 1) * 16
-		PngCanvas.FillRect(c, sx + 102, ry, 7, 7, row.Col)
-		PngCanvas.DrawText(c, sx + 113, ry, row.Label, C.MUTED, 1)
-		PngCanvas.DrawText(c, sx + 165, ry, format_hms(row.Dur), C.TEXT, 1)
-		PngCanvas.DrawTextRight(c, sx + sw - 14, ry, `{row.Pct}%`, C.MUTED, 1)
-	end
-
-	const mh_x, mh_y, mh_w, mh_h = sx + 52, 146, sw - 64, 68
-	PngCanvas.FillRect(c, mh_x, mh_y, mh_w, mh_h, C.CARD_DARK)
-	PngCanvas.StrokeRect(c, mh_x, mh_y, mh_w, mh_h, C.BORDER)
-
-	local max_cum = math.max(1, payload.HourEarned)
-	for _, s in samples do
-		if s.CumHoney > max_cum then
-			max_cum = s.CumHoney
-		end
-	end
-	for i = 0, 2 do
-		const gy = mh_y + math.floor(i * mh_h / 2)
-		PngCanvas.FillRect(c, mh_x + 1, gy, mh_w - 2, 1, C.GRID)
-		PngCanvas.DrawTextRight(c, mh_x - 4, gy - 3, format_short(max_cum * (1 - i / 2)), C.DIM, 1)
-	end
-	if n >= 1 then
-		local px0: number? = nil
-		local py0: number? = nil
-		for _, s in samples do
-			const frac = if n == 1 then 1 else math.clamp((s.Time - t_start) / t_span, 0, 1)
-			const px = mh_x + 1 + math.floor(frac * (mh_w - 3))
-			const py = mh_y + mh_h - 2 - math.floor(math.clamp(s.CumHoney / max_cum, 0, 1) * (mh_h - 4))
-			const lc, fc = state_colors(s.State)
-			if px0 and py0 then
-				const span_x = math.max(1, px - px0)
-				const bot = mh_y + mh_h - 2
-				for cx = px0, px do
-					const cy = math.floor(py0 + (py - py0) * ((cx - px0) / span_x) + 0.5)
-					if bot > cy then
-						PngCanvas.FillRect(c, cx, cy, 1, bot - cy, fc)
-					end
-				end
-				PngCanvas.DrawLine(c, px0, py0, px, py, lc, 1)
-			end
-			px0, py0 = px, py
-		end
-	end
-	draw_time_axis(c, mh_x, mh_y + mh_h, mh_w, t_start, t_end, 2)
-
-	-- CARD 5: SESSION (y = 250..466)
-	PngCanvas.DrawCard(c, sx, 250, sw, 216)
-	PngCanvas.DrawTextCenter(c, sx + 150, 260, "SESSION", C.TEXT, 1)
-
-	PngCanvas.DrawText(c, sx + 16, 275, "CURRENT HONEY", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + sw - 16, 275, format_short(payload.CurrentHoney), C.TEXT, 1)
-
-	PngCanvas.DrawText(c, sx + 16, 288, "SESSION HONEY", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + sw - 16, 288, format_short(payload.SessionHoney), C.SESS_BLUE, 1)
-
-	PngCanvas.DrawText(c, sx + 16, 301, "SESSION TIME", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + sw - 16, 301, format_hms(payload.SessionTime), C.TEXT, 1)
-
-	PngCanvas.DrawPie(c, sx + 56, 344, 28, payload.SessionDurations)
-
 	const sd1 = payload.SessionDurations[1] or 0
 	const sd2 = payload.SessionDurations[2] or 0
 	const sd3 = payload.SessionDurations[3] or 0
 	const sdt = math.max(1, sd1 + sd2 + sd3)
 
-	const s_leg = {
-		{ Label = "GATHER", Dur = sd1, Pct = math.floor(sd1 / sdt * 100 + 0.5), Col = C.GATHER },
-		{ Label = "CONVERT", Dur = sd2, Pct = math.floor(sd2 / sdt * 100 + 0.5), Col = C.CONVERT },
-		{ Label = "OTHER", Dur = sd3, Pct = math.floor(sd3 / sdt * 100 + 0.5), Col = C.OTHER },
+	const time_rows = {
+		{
+			Label = "Gather",
+			HP = math.floor(hd1 / hdt * 100 + 0.5),
+			SP = math.floor(sd1 / sdt * 100 + 0.5),
+			Col = C.GATHER,
+		},
+		{
+			Label = "Convert",
+			HP = math.floor(hd2 / hdt * 100 + 0.5),
+			SP = math.floor(sd2 / sdt * 100 + 0.5),
+			Col = C.CONVERT,
+		},
+		{
+			Label = "Other",
+			HP = math.floor(hd3 / hdt * 100 + 0.5),
+			SP = math.floor(sd3 / sdt * 100 + 0.5),
+			Col = C.OTHER,
+		},
 	}
-	for i, row in s_leg do
-		const ry = 322 + (i - 1) * 15
-		PngCanvas.FillRect(c, sx + 102, ry, 7, 7, row.Col)
-		PngCanvas.DrawText(c, sx + 113, ry, row.Label, C.MUTED, 1)
-		PngCanvas.DrawText(c, sx + 165, ry, format_hms(row.Dur), C.TEXT, 1)
-		PngCanvas.DrawTextRight(c, sx + sw - 14, ry, `{row.Pct}%`, C.MUTED, 1)
+	for i, tr in time_rows do
+		const ry = sb1_y + 34 + (i - 1) * 24
+		PngCanvas.DrawCircleAA(c, sx + 114, ry + 7, 3.8, tr.Col)
+		PngCanvas.DrawFontText(c, sx + 124, ry, tr.Label, C.TEXT_SOFT, "sm")
+		PngCanvas.DrawFontTextRight(c, s_right - 54, ry, `{tr.HP}%`, C.TEXT, "sb")
+		PngCanvas.DrawFontTextRight(c, s_right, ry, `{tr.SP}%`, C.MUTED, "sm")
 	end
 
-	const ms_x, ms_y, ms_w, ms_h = sx + 52, 382, sw - 64, 62
-	PngCanvas.FillRect(c, ms_x, ms_y, ms_w, ms_h, C.CARD_DARK)
-	PngCanvas.StrokeRect(c, ms_x, ms_y, ms_w, ms_h, C.BORDER)
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 2: HIGHLIGHTS (y = 264..376, height = 112)
+	-- -------------------------------------------------------------------------
+	const sb2_y, sb2_h = 264, 112
+	PngCanvas.DrawCard(c, sx, sb2_y, sw, sb2_h)
+	PngCanvas.DrawFontText(c, s_left, sb2_y + 10, "Highlights", C.TEXT, "md")
 
-	const scurve = payload.SessionCurve
-	const sn = #scurve
-	local max_sess = math.max(1, payload.SessionHoney)
-	for _, pt in scurve do
-		if pt.Honey > max_sess then
-			max_sess = pt.Honey
+	const gather_hph, best10_h, best10_ts, long_g, long_g_ts, long_o, long_o_ts =
+		compute_highlights(samples, hour_earned, payload.HourDurations)
+
+	const hl_rows = {
+		{ Label = "Honey per hour of gathering", Val = `{format_num_lower(gather_hph)}/h`, Sub = nil },
+		{
+			Label = "Best 10 minutes",
+			Val = format_num_lower(best10_h),
+			Sub = if best10_ts then `at {format_hm(best10_ts)}` else nil,
+		},
+		{
+			Label = "Longest gathering stretch",
+			Val = format_dur_short(long_g),
+			Sub = if long_g_ts then `at {format_hm(long_g_ts)}` else nil,
+		},
+		{
+			Label = "Longest other activity",
+			Val = format_dur_short(long_o),
+			Sub = if long_o_ts then `at {format_hm(long_o_ts)}` else nil,
+		},
+	}
+	for i, hr in hl_rows do
+		const ry = sb2_y + 34 + (i - 1) * 19
+		PngCanvas.DrawFontText(c, s_left, ry, hr.Label, C.MUTED, "xs")
+		const v_str = if hr.Sub then `{hr.Val} ` else hr.Val
+		if hr.Sub then
+			const sub_w = PngCanvas.MeasureFontText(hr.Sub, "xs")
+			PngCanvas.DrawFontTextRight(c, s_right, ry, hr.Sub, C.DIM, "xs")
+			PngCanvas.DrawFontTextRight(c, s_right - sub_w - 4, ry, hr.Val, C.TEXT, "sb")
+		else
+			PngCanvas.DrawFontTextRight(c, s_right, ry, v_str, C.TEXT, "sb")
 		end
 	end
-	for i = 0, 2 do
-		const gy = ms_y + math.floor(i * ms_h / 2)
-		PngCanvas.FillRect(c, ms_x + 1, gy, ms_w - 2, 1, C.GRID)
-		PngCanvas.DrawTextRight(c, ms_x - 4, gy - 3, format_short(max_sess * (1 - i / 2)), C.DIM, 1)
-	end
-	if sn >= 1 then
-		const st0 = scurve[1].Time
-		const st_span = math.max(1, scurve[sn].Time - st0)
-		local px0: number? = nil
-		local py0: number? = nil
-		for _, pt in scurve do
-			const frac = if sn == 1 then 1 else math.clamp((pt.Time - st0) / st_span, 0, 1)
-			const px = ms_x + 1 + math.floor(frac * (ms_w - 3))
-			const py = ms_y + ms_h - 2 - math.floor(math.clamp(pt.Honey / max_sess, 0, 1) * (ms_h - 4))
-			if px0 and py0 then
-				const span_x = math.max(1, px - px0)
-				const bot = ms_y + ms_h - 2
-				for cx = px0, px do
-					const cy = math.floor(py0 + (py - py0) * ((cx - px0) / span_x) + 0.5)
-					if bot > cy then
-						PngCanvas.FillRect(c, cx, cy, 1, bot - cy, C.SESS_FILL)
-					end
-				end
-				PngCanvas.DrawLine(c, px0, py0, px, py, C.SESS_BLUE, 1)
-			end
-			px0, py0 = px, py
+
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 3: CONVERSIONS (y = 384..488, height = 104)
+	-- -------------------------------------------------------------------------
+	const sb3_y, sb3_h = 384, 104
+	PngCanvas.DrawCard(c, sx, sb3_y, sw, sb3_h)
+	PngCanvas.DrawFontText(c, s_left, sb3_y + 10, "Conversions", C.TEXT, "md")
+	PngCanvas.DrawFontTextRight(c, s_right - 140, sb3_y + 12, "Gather", C.DIM, "xs")
+	PngCanvas.DrawFontTextRight(c, s_right - 74, sb3_y + 12, "Convert", C.DIM, "xs")
+	PngCanvas.DrawFontTextRight(c, s_right, sb3_y + 12, "Honey", C.DIM, "xs")
+
+	const convs = payload.Conversions
+	if not convs or #convs == 0 then
+		PngCanvas.DrawFontText(c, s_left, sb3_y + 44, "No hive conversions this hour", C.DIM, "xs")
+	else
+		const start_idx = math.max(1, #convs - 3)
+		local row_i = 0
+		for i = start_idx, #convs do
+			const cv = convs[i]
+			const ry = sb3_y + 32 + row_i * 17
+			PngCanvas.DrawFontText(c, s_left, ry, format_hm(cv.Time), C.MUTED, "xs")
+			PngCanvas.DrawFontTextRight(c, s_right - 140, ry, format_dur_short(cv.GatherDur), C.TEXT_SOFT, "xs")
+			PngCanvas.DrawFontTextRight(c, s_right - 74, ry, format_dur_short(cv.ConvertDur), C.CONVERT, "xs")
+			PngCanvas.DrawFontTextRight(c, s_right, ry, format_num_lower(cv.Honey), C.KPI_GREEN, "sb")
+			row_i += 1
 		end
-		draw_time_axis(c, ms_x, ms_y + ms_h, ms_w, scurve[1].Time, math.max(scurve[1].Time + 60, scurve[sn].Time), 2)
 	end
 
-	-- CARD 6: BUFFS & NECTARS (y = 476..600) — WITH REAL BSS ICONS!
-	PngCanvas.DrawCard(c, sx, 476, sw, 124)
-	PngCanvas.DrawTextCenter(c, sx + 150, 484, "BUFFS & NECTARS", C.TEXT, 1)
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 4: BUFFS & NECTARS (y = 496..648, height = 152)
+	-- -------------------------------------------------------------------------
+	const sb4_y, sb4_h = 496, 152
+	PngCanvas.DrawCard(c, sx, sb4_y, sw, sb4_h)
+	PngCanvas.DrawFontText(c, s_left, sb4_y + 10, "Buffs", C.TEXT, "md")
 
 	const bs = payload.BuffSummary
-	const badges = {
-		{ Buff = "Wealth Clock", Label = "WC", Val = `X{bs.WealthClock}`, Col = C.YELLOW },
-		{ Buff = "Balloon Blessing", Label = "BL", Val = `X{bs.BalloonBlessing}`, Col = C.BLUE },
-		{ Buff = "Bubble Bloat", Label = "BLT", Val = string.format("X%.1f", bs.BubbleBloat), Col = C.CYAN },
-		{ Buff = "Precision", Label = "PRC", Val = `X{bs.Precision}`, Col = C.RED },
-		{ Buff = "Puffshroom Blessing", Label = "PUF", Val = `X{bs.PuffBlessing}`, Col = C.ORANGE },
+	const bloat_str = if bs.BubbleBloat > 0 then string.format("x%.1f", bs.BubbleBloat) else "x0"
+	const tide_v = bs.TideBlessing or 0
+	const tide_str = if tide_v > 0 then string.format("x%.2f", tide_v) else "x0"
+
+	const top_badges = {
+		{
+			Buff = "Wealth Clock",
+			Name = "Wealth Clock",
+			Val = `x{bs.WealthClock}`,
+			Col = C.YELLOW,
+			Active = bs.WealthClock > 0,
+		},
+		{
+			Buff = "Balloon Blessing",
+			Name = "Balloon Blessing",
+			Val = `x{bs.BalloonBlessing}`,
+			Col = C.BLUE,
+			Active = bs.BalloonBlessing > 0,
+		},
+		{ Buff = "Bubble Bloat", Name = "Bubble Bloat", Val = bloat_str, Col = C.CYAN, Active = bs.BubbleBloat > 0 },
+		{ Buff = "Tide Blessing", Name = "Tide Blessing", Val = tide_str, Col = C.SESS_BLUE, Active = tide_v > 0 },
 	}
-	for i, b in badges do
-		const bx = sx + 10 + (i - 1) * 57
-		PngCanvas.FillRect(c, bx, 496, 52, 34, C.CARD_DARK)
-		PngCanvas.StrokeRect(c, bx, 496, 52, 34, C.BORDER)
-		const drew = BssIcons.DrawSpecIcon(c, BssIcons.GetBuffIcon(b.Buff), bx + 16, 499, 19, b.Col)
-		if not drew then
-			PngCanvas.DrawTextCenter(c, bx + 26, 504, b.Label, b.Col, 1)
-		end
-		PngCanvas.DrawTextCenter(c, bx + 26, 520, b.Val, C.TEXT, 1)
+	const bw4 = math.floor((sw - s_pad * 2 - 18) / 4)
+	for i, b in top_badges do
+		const bx = s_left + (i - 1) * (bw4 + 6)
+		const by = sb4_y + 33
+		PngCanvas.DrawRoundedRectAA(c, bx, by, bw4, 42, 5, C.CARD_DARK, if b.Active then b.Col else C.BORDER)
+		BssIcons.DrawSpecIcon(c, BssIcons.GetBuffIcon(b.Buff), bx + 6, by + 7, 26, b.Col)
+		PngCanvas.DrawFontTextRight(c, bx + bw4 - 6, by + 13, b.Val, if b.Active then C.TEXT else C.DIM, "sb")
+		PngCanvas.DrawFontTextCenter(c, bx + bw4 * 0.5, by + 44, truncate_px(b.Name, bw4 + 8, "xs"), C.DIM, "xs")
 	end
 
+	-- Bottom row: 5 Nectars with colored bottom fill bars
 	const n_meta = {
-		{ Name = "Comforting", Tag = "COM", Col = C.BLUE },
-		{ Name = "Motivating", Tag = "MOT", Col = C.PURPLE },
-		{ Name = "Satisfying", Tag = "SAT", Col = C.PINK },
-		{ Name = "Refreshing", Tag = "REF", Col = C.GREEN },
-		{ Name = "Invigorating", Tag = "INV", Col = C.RED },
+		{ Name = "Comforting", Col = 0x60A5FA },
+		{ Name = "Motivating", Col = 0xC084FC },
+		{ Name = "Satisfying", Col = 0xF472B6 },
+		{ Name = "Refreshing", Col = 0x4ADE80 },
+		{ Name = "Invigorating", Col = 0xFB7185 },
 	}
+	const nw5 = math.floor((sw - s_pad * 2 - 20) / 5)
 	for i, nm in n_meta do
 		const pct = math.clamp(payload.Nectars[i] or 0, 0, 100)
-		const rcx = sx + 34 + (i - 1) * 58
-		const rcy = 560
-		PngCanvas.DrawRing(c, rcx, rcy, 20, 14, pct, nm.Col)
-		const drew_n = BssIcons.DrawSpecIcon(c, BssIcons.GetNectarIcon(nm.Name), rcx - 8, rcy - 8, 16, nm.Col)
-		if not drew_n then
-			PngCanvas.DrawTextCenter(c, rcx, rcy - 3, `{math.floor(pct + 0.5)}%`, C.TEXT, 1)
+		const nx = s_left + (i - 1) * (nw5 + 5)
+		const ny = sb4_y + 92
+		const nh = 40
+		PngCanvas.DrawRoundedRectAA(c, nx, ny, nw5, nh, 5, C.CARD_DARK, C.BORDER)
+		if pct > 0 then
+			const fh = math.max(3, math.floor((nh - 2) * (pct / 100)))
+			PngCanvas.FillRectAlpha(c, nx + 1, ny + nh - 1 - fh, nw5 - 2, fh, nm.Col, 68)
 		end
-		PngCanvas.DrawTextCenter(c, rcx, rcy + 23, `{nm.Tag} {math.floor(pct + 0.5)}%`, nm.Col, 1)
+		BssIcons.DrawSpecIcon(c, BssIcons.GetNectarIcon(nm.Name), nx + 6, ny + 8, 22, nm.Col)
+		PngCanvas.DrawFontTextRight(
+			c,
+			nx + nw5 - 5,
+			ny + 13,
+			`{math.floor(pct + 0.5)}%`,
+			if pct > 0 then C.TEXT else C.DIM,
+			"xs"
+		)
+		PngCanvas.DrawFontTextCenter(c, nx + nw5 * 0.5, ny + nh + 2, nm.Name, C.DIM, "xs")
 	end
 
-	-- CARD 7: PLANTERS (y = 610..676) — WITH REAL BSS PLANTER & FIELD ICONS!
-	PngCanvas.DrawCard(c, sx, 610, sw, 66)
-	PngCanvas.DrawTextCenter(c, sx + 150, 618, "PLANTERS", C.TEXT, 1)
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 5: STATS (y = 656..822, height = 166)
+	-- -------------------------------------------------------------------------
+	const sb5_y, sb5_h = 656, 166
+	PngCanvas.DrawCard(c, sx, sb5_y, sw, sb5_h)
+	PngCanvas.DrawFontText(c, s_left, sb5_y + 10, "Stats", C.TEXT, "md")
+	PngCanvas.DrawFontTextRight(c, s_right - 64, sb5_y + 12, "Session", C.DIM, "xs")
+	PngCanvas.DrawFontTextRight(c, s_right, sb5_y + 12, "This hour", C.DIM, "xs")
+
+	const st_s = payload.Stats
+	const st_h = payload.HourStats
+	const stat_rows = {
+		{ Label = "Quests done", S = st_s.Quests, H = if st_h then st_h.Quests else 0 },
+		{ Label = "Boss kills", S = st_s.Bosses, H = if st_h then st_h.Bosses else 0 },
+		{ Label = "Bug kills", S = st_s.Bugs, H = if st_h then st_h.Bugs else 0 },
+		{ Label = "Vicious Bee kills", S = st_s.Vicious, H = if st_h then st_h.Vicious else 0 },
+		{ Label = "Windy Bee kills", S = st_s.Windy, H = if st_h then st_h.Windy else 0 },
+		{ Label = "Planters", S = st_s.Planters, H = if st_h then st_h.Planters else 0 },
+		{ Label = "Tickets", S = st_s.Tickets, H = if st_h then st_h.Tickets else 0 },
+		{ Label = "Petals caught", S = st_s.Petals, H = if st_h then st_h.Petals else 0 },
+	}
+	for i, sr in stat_rows do
+		const ry = sb5_y + 32 + (i - 1) * 16
+		PngCanvas.DrawFontText(c, s_left, ry, sr.Label, C.MUTED, "xs")
+		PngCanvas.DrawFontTextRight(c, s_right - 64, ry, tostring(sr.S), C.TEXT, "sb")
+		if sr.H > 0 then
+			PngCanvas.DrawFontTextRight(c, s_right, ry, `+{sr.H}`, C.KPI_GREEN, "xs")
+		else
+			PngCanvas.DrawFontTextRight(c, s_right, ry, "0", C.DIM, "xs")
+		end
+	end
+
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 6: PLANTERS (y = 830..944, height = 114)
+	-- -------------------------------------------------------------------------
+	const sb6_y, sb6_h = 830, 114
+	PngCanvas.DrawCard(c, sx, sb6_y, sw, sb6_h)
+	PngCanvas.DrawFontText(c, s_left, sb6_y + 10, "Planters", C.TEXT, "md")
+	PngCanvas.DrawFontTextRight(c, s_right, sb6_y + 12, "Ready", C.DIM, "xs")
 
 	if #payload.Planters == 0 then
-		PngCanvas.DrawTextCenter(c, sx + 150, 642, "NO ACTIVE PLANTERS", C.DIM, 1)
+		PngCanvas.DrawFontText(c, s_left, sb6_y + 46, "No active planters", C.DIM, "xs")
 	else
-		const count_p = math.min(3, #payload.Planters)
-		const col_w = math.floor((sw - 20) / count_p)
-		for i = 1, count_p do
+		for i = 1, math.min(3, #payload.Planters) do
 			const pl = payload.Planters[i]
-			const px = sx + 10 + (i - 1) * col_w
-			const center = px + math.floor(col_w / 2)
-			BssIcons.DrawSpecIcon(c, BssIcons.GetPlanterIcon(pl.RawType or pl.Name), center - 20, 629, 18, C.ORANGE)
-			BssIcons.DrawSpecIcon(c, BssIcons.GetFieldIcon(pl.Field), center + 2, 629, 18, C.GATHER)
-			const f_short = string.sub(string.gsub(string.gsub(pl.Field, " Field$", ""), " Patch$", ""), 1, 11)
-			const pct_str = if pl.Pct >= 100 then "READY" else string.format("%.0f%%", pl.Pct)
-			const pct_col = if pl.Pct >= 100 then C.GATHER else C.TEXT
-			PngCanvas.DrawTextCenter(c, center, 650, f_short, C.MUTED, 1)
-			PngCanvas.DrawTextCenter(c, center, 661, pct_str, pct_col, 1)
+			const py = sb6_y + 32 + (i - 1) * 26
+			BssIcons.DrawSpecIcon(c, BssIcons.GetPlanterIcon(pl.RawType or pl.Name), s_left, py, 22, C.ORANGE)
+			PngCanvas.DrawFontText(c, s_left + 28, py - 1, truncate_px(pl.Name, 190, "sb"), C.TEXT, "sb")
+			const sub_f = if pl.Nectar then `{pl.Field}, {pl.Nectar}` else pl.Field
+			PngCanvas.DrawFontText(c, s_left + 28, py + 12, truncate_px(sub_f, 200, "xs"), C.DIM, "xs")
+
+			if pl.Pct >= 100 then
+				PngCanvas.DrawFontTextRight(c, s_right, py + 4, "Ready", C.KPI_GREEN, "sb")
+			elseif pl.RemainingSec and pl.RemainingSec > 0 then
+				const ready_ts = t_end + pl.RemainingSec
+				PngCanvas.DrawFontTextRight(c, s_right, py - 1, format_hm(ready_ts), C.TEXT, "sb")
+				PngCanvas.DrawFontTextRight(c, s_right, py + 12, `in {format_dur_short(pl.RemainingSec)}`, C.DIM, "xs")
+			else
+				PngCanvas.DrawFontTextRight(c, s_right, py + 4, string.format("%.0f%%", pl.Pct), C.YELLOW, "sb")
+			end
 		end
 	end
 
-	-- CARD 8: STATS & FOOTER (y = 686..748)
-	PngCanvas.DrawCard(c, sx, 686, sw, 62)
-	PngCanvas.DrawTextCenter(c, sx + 150, 694, "STATS", C.TEXT, 1)
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 7: GATHERING BY FIELD (y = 952..1042, height = 90)
+	-- -------------------------------------------------------------------------
+	const sb7_y, sb7_h = 952, 90
+	PngCanvas.DrawCard(c, sx, sb7_y, sw, sb7_h)
+	PngCanvas.DrawFontText(c, s_left, sb7_y + 10, "Gathering by field", C.TEXT, "md")
 
-	const st = payload.Stats
-	PngCanvas.DrawText(c, sx + 16, 707, "BOSSES", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + 142, 707, tostring(st.Bosses), C.TEXT, 1)
-	PngCanvas.DrawText(c, sx + 158, 707, "VICIOUS", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + sw - 16, 707, tostring(st.Vicious), C.TEXT, 1)
+	const fg = payload.FieldGather
+	if not fg or #fg == 0 then
+		PngCanvas.DrawFontText(c, s_left, sb7_y + 42, "No gathering recorded this hour", C.DIM, "xs")
+	else
+		const max_fd = math.max(1, fg[1].Duration)
+		for i = 1, math.min(2, #fg) do
+			const row = fg[i]
+			const fy = sb7_y + 34 + (i - 1) * 26
+			const fcol = FIELD_COLORS[row.Field] or C.GATHER
+			BssIcons.DrawSpecIcon(c, BssIcons.GetFieldIcon(row.Field), s_left, fy, 16, fcol)
+			PngCanvas.DrawFontText(c, s_left + 22, fy + 1, truncate_px(row.Field, 220, "sm"), C.TEXT_SOFT, "sm")
+			PngCanvas.DrawFontTextRight(c, s_right, fy + 1, format_dur_short(row.Duration), C.TEXT, "sb")
+			PngCanvas.DrawProgressBarAA(c, s_left, fy + 18, sw - s_pad * 2, 4, row.Duration / max_fd, fcol)
+		end
+	end
 
-	PngCanvas.DrawText(c, sx + 16, 720, "BUGS", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + 142, 720, tostring(st.Bugs), C.TEXT, 1)
-	PngCanvas.DrawText(c, sx + 158, 720, "PLANTERS", C.MUTED, 1)
-	PngCanvas.DrawTextRight(c, sx + sw - 16, 720, tostring(st.Planters), C.TEXT, 1)
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 8: POLLEN BY SOURCE (y = 1050..1166, height = 116)
+	-- -------------------------------------------------------------------------
+	const sb8_y, sb8_h = 1050, 116
+	PngCanvas.DrawCard(c, sx, sb8_y, sw, sb8_h)
+	PngCanvas.DrawFontText(c, s_left, sb8_y + 10, "Pollen by source", C.TEXT, "md")
 
-	const footer = `ATLAS BSS | {string.sub(payload.PlayerName, 1, 16)} | {format_hm(t_start)}-{format_hm(t_end)}`
-	PngCanvas.DrawTextCenter(c, sx + 150, 735, footer, C.DIM, 1)
+	const cats = payload.PollenCategories
+	if not cats or #cats == 0 then
+		PngCanvas.DrawFontText(c, s_left, sb8_y + 46, "Collecting pollen data...", C.DIM, "xs")
+	else
+		local total_p = 0
+		for _, cat in cats do
+			total_p += cat.Pollen
+		end
+		PngCanvas.DrawFontTextRight(c, s_right, sb8_y + 12, format_num_lower(total_p), C.MUTED, "xs")
 
-	-- =========================================================================
-	-- BOTTOM STRIP (y = 758..864): TOP BEES (EST. HONEY) & COMBO TRIGGERS
-	-- =========================================================================
-	const bot_y = 758
-	const bot_h = 106
-	const left_w = 524
-	const right_x = 12 + left_w + 10
-	const right_w = W - 24 - left_w - 10
+		const max_cat = math.max(1, cats[1].Pollen)
+		for i = 1, math.min(4, #cats) do
+			const cat = cats[i]
+			const ry = sb8_y + 31 + (i - 1) * 21
+			const col = SOURCE_COLORS[cat.Name] or C.BLUE
+			PngCanvas.DrawCircleAA(c, s_left + 4, ry + 6, 3.2, col)
+			PngCanvas.DrawFontText(c, s_left + 13, ry, cat.Name, C.TEXT_SOFT, "xs")
+			const pct_s = `{math.floor(cat.SharePct + 0.5)}%`
+			PngCanvas.DrawFontTextRight(c, s_right, ry, pct_s, C.MUTED, "xs")
+			PngCanvas.DrawFontTextRight(c, s_right - 36, ry, format_num_lower(cat.Pollen), C.TEXT, "sb")
+			PngCanvas.DrawProgressBarAA(c, s_left, ry + 15, sw - s_pad * 2, 3, cat.Pollen / max_cat, col)
+		end
+	end
 
-	-- Top Bees Card (5 columns horizontal with real BSS Bee Icons!)
-	PngCanvas.DrawCard(c, 12, bot_y, left_w, bot_h)
-	PngCanvas.DrawText(c, 24, bot_y + 9, "TOP BEES (EST. HONEY)", C.TEXT, 1)
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 9: TOP ABILITIES (y = 1174..1292, height = 118)
+	-- -------------------------------------------------------------------------
+	const sb9_y, sb9_h = 1174, 118
+	PngCanvas.DrawCard(c, sx, sb9_y, sw, sb9_h)
+	PngCanvas.DrawFontText(c, s_left, sb9_y + 10, "Top abilities", C.TEXT, "md")
+
+	const abils = payload.TopAbilities
+	if not abils or #abils == 0 then
+		PngCanvas.DrawFontText(c, s_left, sb9_y + 46, "Collecting ability data...", C.DIM, "xs")
+	else
+		const max_ab = math.max(1, abils[1].Pollen)
+		for i = 1, math.min(4, #abils) do
+			const ab = abils[i]
+			const ry = sb9_y + 31 + (i - 1) * 21
+			const col = ABILITY_COLORS[i] or C.ORANGE
+			PngCanvas.DrawFontText(c, s_left, ry, truncate_px(ab.Name, 240, "xs"), C.TEXT_SOFT, "xs")
+			PngCanvas.DrawFontTextRight(c, s_right, ry, format_num_lower(ab.Pollen), C.TEXT, "sb")
+			PngCanvas.DrawProgressBarAA(c, s_left, ry + 15, sw - s_pad * 2, 3.5, ab.Pollen / max_ab, col)
+		end
+	end
+
+	-- -------------------------------------------------------------------------
+	-- SIDEBAR 10: TOP BEES (y = 1300..1424, height = 124)
+	-- -------------------------------------------------------------------------
+	const sb10_y, sb10_h = 1300, 124
+	PngCanvas.DrawCard(c, sx, sb10_y, sw, sb10_h)
+	PngCanvas.DrawFontText(c, s_left, sb10_y + 10, "Top bees", C.TEXT, "md")
+
 	const bees = payload.TopBees
 	if not bees or #bees == 0 then
-		PngCanvas.DrawText(c, 24, bot_y + 46, "NO BEE HONEY TRACKED YET", C.DIM, 1)
+		PngCanvas.DrawFontText(c, s_left, sb10_y + 48, "Collecting bee honey data...", C.DIM, "xs")
 	else
-		const b_count = math.min(5, #bees)
-		const b_col_w = math.floor((left_w - 24) / b_count)
-		for i = 1, b_count do
+		const max_bee = math.max(1, bees[1].EstimatedHoney)
+		for i = 1, math.min(4, #bees) do
 			const b = bees[i]
-			const bx = 24 + (i - 1) * b_col_w
-			const mid = bx + math.floor(b_col_w / 2)
+			const ry = sb10_y + 32 + (i - 1) * 22
+			const col = BEE_COLORS[b.Key] or C.KPI_AMBER
 			if b.Kind == "Bee" then
-				BssIcons.DrawBeeIcon(c, b.Key, mid - 16, bot_y + 24, 32, b.GiftedCount > 0)
+				BssIcons.DrawBeeIcon(c, b.Key, s_left, ry, 14, b.GiftedCount > 0)
 			else
-				BssIcons.DrawSpecIcon(c, BssIcons.GetSourceIcon(b.Key), mid - 16, bot_y + 24, 32, C.SESS_BLUE)
+				BssIcons.DrawSpecIcon(c, BssIcons.GetSourceIcon(b.Key), s_left, ry, 14, col)
 			end
-			const label = string.sub(string.upper(b.Key), 1, 11)
-			PngCanvas.DrawTextCenter(c, mid, bot_y + 62, label, C.TEXT, 1)
-			PngCanvas.DrawTextCenter(c, mid, bot_y + 74, format_short(b.EstimatedHoney), C.YELLOW, 1)
-			PngCanvas.DrawTextCenter(c, mid, bot_y + 86, string.format("%.1f%%", b.SharePct), C.MUTED, 1)
-		end
-	end
-
-	-- Combo Triggers Card (Hive Combos + Passives + Petals)
-	PngCanvas.DrawCard(c, right_x, bot_y, right_w, bot_h)
-	PngCanvas.DrawText(c, right_x + 12, bot_y + 9, "COMBO TRIGGERS", C.TEXT, 1)
-	const g_petals = payload.TotalPetalsCaught or 0
-	const g_petals_hr = payload.PetalsPerHour or 0
-	PngCanvas.DrawTextRight(
-		c,
-		right_x + right_w - 12,
-		bot_y + 9,
-		string.format("PETALS: %d (%.0f/HR)", g_petals, g_petals_hr),
-		if g_petals > 0 then C.PINK else C.MUTED,
-		1
-	)
-
-	const hcs: { Types.HiveComboRow } = payload.HiveCombos or {}
-	const pss: { Types.PassiveComboRow } = payload.Passives or {}
-	const col_half = math.floor((right_w - 30) / 2)
-	const cx1 = right_x + 12
-	const cx2 = cx1 + col_half + 10
-
-	if #hcs == 0 then
-		PngCanvas.DrawText(c, cx1, bot_y + 30, "NO HIVE COMBOS", C.DIM, 1)
-	else
-		for i = 1, math.min(4, #hcs) do
-			const hc = hcs[i]
-			const ry = bot_y + 24 + (i - 1) * 19
-			const col = PngCanvas.RgbToPalette(hc.Color.R * 255, hc.Color.G * 255, hc.Color.B * 255)
-			PngCanvas.FillRect(c, cx1, ry + 1, 4, 13, col)
-			PngCanvas.DrawText(c, cx1 + 8, ry + 3, string.sub(hc.DisplayName, 1, 17), C.TEXT, 1)
-			const tstr = if hc.IsConditional then `{hc.Triggers}X` else "ON"
-			PngCanvas.DrawTextRight(
-				c,
-				cx1 + col_half - 4,
-				ry + 3,
-				tstr,
-				if hc.IsConditional then C.GATHER else C.DIM,
-				1
-			)
-		end
-	end
-
-	if #pss == 0 then
-		PngCanvas.DrawText(c, cx2, bot_y + 30, "NO PASSIVES", C.DIM, 1)
-	else
-		for i = 1, math.min(4, #pss) do
-			const p = pss[i]
-			const ry = bot_y + 24 + (i - 1) * 19
-			BssIcons.DrawSpecIcon(c, BssIcons.GetPassiveIcon(p.Name), cx2, ry, 15, C.YELLOW)
-			PngCanvas.DrawText(c, cx2 + 19, ry + 3, string.sub(p.Name, 1, 16), C.TEXT, 1)
-			PngCanvas.DrawTextRight(c, cx2 + col_half - 4, ry + 3, `{p.Triggers}X`, C.YELLOW, 1)
+			PngCanvas.DrawFontText(c, s_left + 20, ry + 1, truncate_px(b.Label, 210, "xs"), C.TEXT_SOFT, "xs")
+			PngCanvas.DrawFontTextRight(c, s_right, ry + 1, format_num_lower(b.EstimatedHoney), C.TEXT, "sb")
+			PngCanvas.DrawProgressBarAA(c, s_left, ry + 16, sw - s_pad * 2, 3.5, b.EstimatedHoney / max_bee, col)
 		end
 	end
 

@@ -74,6 +74,18 @@ export type PetalTrackRow = {
 	SharePct: number,
 }
 
+export type PollenCategoryRow = {
+	Name: string,
+	Pollen: number,
+	SharePct: number,
+}
+
+export type AbilityPollenRow = {
+	Name: string,
+	Pollen: number,
+	SharePct: number,
+}
+
 export type TrackerSnapshot = {
 	Paused: boolean,
 	Elapsed: number,
@@ -86,6 +98,8 @@ export type TrackerSnapshot = {
 	Bees: { HoneyRow },
 	Sources: { HoneyRow },
 	All: { HoneyRow },
+	PollenCategories: { PollenCategoryRow },
+	TopAbilities: { AbilityPollenRow },
 	HiveCombos: { HiveComboRow },
 	Passives: { PassiveComboRow },
 	TotalHiveComboTriggers: number,
@@ -188,6 +202,9 @@ local total_bag_pollen = 0
 local total_instant_honey = 0
 local total_converted_bag_honey = 0
 local total_direct_honey = 0
+
+const pollen_categories: { [string]: number } = {}
+const ability_pollen: { [string]: number } = {}
 
 -- Hive Combo tracking state
 type TrackedHiveCombo = {
@@ -633,6 +650,103 @@ end
 -- POLLEN & HONEY PACKET HANDLER (ServerItemPackEvent)
 -- =============================================================================
 
+const CATEGORY_TAG_EXCLUDE: { [string]: boolean } = {
+	["Bee Gather"] = true,
+	Tool = true,
+	["Movement Collection"] = true,
+	Planter = true,
+	Planters = true,
+	["Mark Ability"] = true,
+}
+
+const function classify_pollen_breakdown(pack: { [any]: any }): (string, string?)
+	const tags_raw = pack.t or pack.Tags
+	const tag_raw = pack.g or pack.Tag
+	const source_raw = pack.S or pack.Source
+
+	local has_planter = false
+	local has_tool = false
+	local has_walk = false
+	local has_bee_gather = false
+	local has_bee_ability = false
+	local specific_ability: string? = nil
+
+	const function scan_tag(t: unknown)
+		if type(t) ~= "string" or t == "" then
+			return
+		end
+		if t == "Planter" or t == "Planters" then
+			has_planter = true
+		elseif t == "Tool" then
+			has_tool = true
+		elseif t == "Movement Collection" then
+			has_walk = true
+		elseif t == "Bee Gather" then
+			has_bee_gather = true
+		elseif
+			t == "Bee Ability"
+			or t == "Red Bee Ability"
+			or t == "Blue Bee Ability"
+			or t == "Colorless Bee Ability"
+			or t == "Event Bee Ability"
+			or t == "Mark Ability"
+			or t == "Ability"
+			or t == "Flame"
+			or t == "Bubble"
+			or t == "Bomb"
+		then
+			has_bee_ability = true
+		end
+
+		if not specific_ability and not VALID_BEE_TAG[t] and not GENERIC_TAGS[t] and not CATEGORY_TAG_EXCLUDE[t] then
+			specific_ability = t
+		end
+	end
+
+	if type(tags_raw) == "table" then
+		for _, t in tags_raw do
+			scan_tag(t)
+		end
+	elseif type(tags_raw) == "string" then
+		scan_tag(tags_raw)
+	end
+
+	if type(tag_raw) == "table" then
+		for _, t in tag_raw do
+			scan_tag(t)
+		end
+	elseif type(tag_raw) == "string" then
+		scan_tag(tag_raw)
+	end
+
+	if not specific_ability and type(source_raw) == "string" and source_raw ~= "" then
+		if not VALID_BEE_TAG[source_raw] and not GENERIC_TAGS[source_raw] and not CATEGORY_TAG_EXCLUDE[source_raw] then
+			specific_ability = source_raw
+		end
+	end
+
+	if has_planter then
+		return "Planters", specific_ability
+	elseif has_tool then
+		local tool_name = specific_ability
+		if not tool_name then
+			const data: any = Remotes.Cache()
+			if type(data) == "table" and type(data.EquippedCollector) == "string" and data.EquippedCollector ~= "" then
+				tool_name = data.EquippedCollector
+			end
+		end
+		return "Tool", tool_name
+	elseif has_walk then
+		return "Walking", specific_ability
+	elseif has_bee_gather then
+		return "Bees gathering", nil
+	elseif has_bee_ability or specific_ability then
+		return "Bee abilities", specific_ability
+	end
+
+	return "Other", specific_ability
+end
+
 const function identify_pollen_owner(pack: { [any]: any }): (string, "Bee" | "Source", boolean, boolean)
 	const tags_raw = pack.t or pack.Tags
 	const tag_raw = pack.g or pack.Tag
@@ -869,6 +983,12 @@ const function OnItemPackEvent(action: unknown, pack: unknown)
 			total_raw_pollen += raw_pos
 			total_bag_pollen += bag_pos
 			total_instant_honey += conv_pos
+
+			const p_cat, p_ability = classify_pollen_breakdown(p)
+			pollen_categories[p_cat] = (pollen_categories[p_cat] or 0) + raw_pos
+			if p_ability then
+				ability_pollen[p_ability] = (ability_pollen[p_ability] or 0) + raw_pos
+			end
 
 			if bag_pos > 0 then
 				const full_id = `{kind}:{key}`
@@ -1352,6 +1472,42 @@ const function GetSnapshot(): TrackerSnapshot
 		return a.Color < b.Color
 	end)
 
+	const cat_rows: { PollenCategoryRow } = {}
+	local cat_total = 0
+	for _, amt in pollen_categories do
+		cat_total += amt
+	end
+	for cname, amt in pollen_categories do
+		if amt > 0 then
+			table.insert(cat_rows, {
+				Name = cname,
+				Pollen = amt,
+				SharePct = if cat_total > 0 then (amt / cat_total) * 100 else 0,
+			})
+		end
+	end
+	table.sort(cat_rows, function(a: PollenCategoryRow, b: PollenCategoryRow): boolean
+		return a.Pollen > b.Pollen
+	end)
+
+	const abil_rows: { AbilityPollenRow } = {}
+	local abil_total = 0
+	for _, amt in ability_pollen do
+		abil_total += amt
+	end
+	for aname, amt in ability_pollen do
+		if amt > 0 then
+			table.insert(abil_rows, {
+				Name = aname,
+				Pollen = amt,
+				SharePct = if abil_total > 0 then (amt / abil_total) * 100 else 0,
+			})
+		end
+	end
+	table.sort(abil_rows, function(a: AbilityPollenRow, b: AbilityPollenRow): boolean
+		return a.Pollen > b.Pollen
+	end)
+
 	return {
 		Paused = paused,
 		Elapsed = elapsed,
@@ -1364,6 +1520,8 @@ const function GetSnapshot(): TrackerSnapshot
 		Bees = bees_rows,
 		Sources = src_rows,
 		All = all_rows,
+		PollenCategories = cat_rows,
+		TopAbilities = abil_rows,
 		HiveCombos = hc_rows,
 		Passives = p_rows,
 		TotalHiveComboTriggers = total_hc_triggers,
@@ -1394,6 +1552,8 @@ const function Reset()
 	total_direct_honey = 0
 	total_petals_caught = 0
 	table.clear(petals_by_color)
+	table.clear(pollen_categories)
+	table.clear(ability_pollen)
 
 	for _, c in active_hive_combos do
 		c.Triggers = 0
