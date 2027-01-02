@@ -12,6 +12,7 @@ const MinigameLayer = Player.PlayerGui.ScreenGui.MinigameLayer
 
 const Dialog = Player.PlayerGui.ScreenGui.NPC
 const DoDialog = require("@s/features/dialog").Run
+const CloseWindShrineGui = require("@s/features/wind_shrine").CloseGui
 
 const STALL_COOLDOWN = 15
 local next_dialog, next_match = 0, 0
@@ -31,6 +32,8 @@ Manager.Add("menus", function(context)
 	then
 		return true
 	end ]]
+
+	CloseWindShrineGui()
 
 	if Dialog.Visible then
 		if os.clock() >= next_dialog then

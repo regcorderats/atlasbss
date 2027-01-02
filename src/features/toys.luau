@@ -219,15 +219,24 @@ const function collect_loot(name: string, platform_pos: Vector3): boolean
 	end
 
 	const old = table.clone(Context)
-	const end_time = os.clock() + (if field then 35 else 8)
+	const is_shrine = name == "Wind Shrine"
+	const base_duration = if field then 35 elseif is_shrine then 5 else 8
+	const max_duration = if field then 35 elseif is_shrine then 10 else 8
+	const started_at = os.clock()
+	local end_time = started_at + base_duration
 
 	const bucket = assert(Items.Field[field or "None"])
-	local last_loot
+	local last_loot: number?
 
-	while not Context.Cancelled and os.clock() < end_time do
-		if next(bucket.Sticker) or next(bucket.ItemToken) then
+	while not Context.Cancelled and State.Humanoid.Health > 0 and os.clock() < end_time do
+		const has_loot = next(bucket.Sticker) ~= nil
+			or next(bucket.ItemToken) ~= nil
+			or (is_shrine and (next(bucket.TreatToken) ~= nil or next(bucket.BuffToken) ~= nil))
+
+		if has_loot then
 			last_loot = os.clock()
-		elseif last_loot and os.clock() - last_loot > 3 then
+			end_time = math.min(started_at + max_duration, math.max(end_time, last_loot + 3))
+		elseif last_loot and os.clock() - last_loot > 2.5 then
 			break
 		end
 
@@ -297,7 +306,11 @@ const function DoToy(name: string, toy: Toy, waypoints: Types.Path?): boolean
 	end
 
 	if name == "Wind Shrine" then
-		return WindShrine.Donate() and collect_loot(name, toy.Position)
+		const outcome = WindShrine.Donate()
+		if outcome == "donated" then
+			return collect_loot(name, toy.Position)
+		end
+		return outcome == "cooldown"
 	elseif name == "Sticker Printer" then
 		const egg = get_printer_egg(data)
 		const animator = Remotes.StickerPrinterAnimator

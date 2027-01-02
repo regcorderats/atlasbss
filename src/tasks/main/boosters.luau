@@ -15,6 +15,7 @@ const FieldAvailable = require("@s/features/field_available")
 const Remotes = require("@s/remotes")
 const GetBuffTile = Remotes.GetBuffTile
 const Toys = require("@s/features/toys")
+const ServerTime = require("@s/utils/server_time")
 const Services = require("@s/services")
 const RunService = Services.RunService
 const WaitWhile = Services.WaitWhile
@@ -110,8 +111,6 @@ const field_boost_seen_clock: { [string]: number } = {}
 const field_boost_seen_dur: { [string]: number } = {}
 const field_boost_seen_stacks: { [string]: number } = {}
 local last_any_field_boost_seq = 0
-local server_time_offset = 0
-local server_time_calibrated = false
 local local_glitter_used_clock: number? = nil
 local local_glitter_seq = 0
 const last_dice_sent_clock: { [string]: number } = {}
@@ -120,7 +119,7 @@ const failures: { [string]: number } = {}
 const retry_at: { [string]: number } = {}
 
 const function get_server_now(): number
-	return workspace:GetServerTimeNow() - server_time_offset
+	return ServerTime.Now()
 end
 
 const function toy_failed(name: string)
@@ -850,36 +849,14 @@ if buff_event and buff_event:IsA("RemoteEvent") then
 					return
 				end
 
-				-- Calibrate client-vs-server GetServerTimeNow() offset on fresh short non-FillDur buffs
-				-- (excludes long saved buffs sent on rejoin/load that could have an old Start timestamp)
+				-- Also calibrate ServerTime immediately when our own Dice roll applies a fresh Field Boost
 				if
 					action == "Apply"
 					and type(start_ts) == "number"
 					and start_ts > 1000000000
-					and type(dur_arg) == "number"
-					and dur_arg > 0
-					and (dur_arg <= 60 or pending_smart_roll ~= nil)
+					and pending_smart_roll ~= nil
 				then
-					const ok_def, buff_def = pcall(Remotes.BuffsModule.Get, buff_name)
-					if
-						ok_def
-						and type(buff_def) == "table"
-						and not buff_def.FillDur
-						and not buff_def.FixedDur
-						and not buff_def.VariableDur
-					then
-						const sample = workspace:GetServerTimeNow() - start_ts
-						if math.abs(sample) <= 90 then
-							if not server_time_calibrated or math.abs(sample - server_time_offset) > 5 then
-								server_time_offset = sample
-								server_time_calibrated = true
-							elseif sample < server_time_offset then
-								server_time_offset = server_time_offset * 0.5 + sample * 0.5
-							else
-								server_time_offset = server_time_offset * 0.9 + sample * 0.1
-							end
-						end
-					end
+					ServerTime.Calibrate(workspace:GetServerTimeNow() - start_ts)
 				end
 
 				if string.sub(buff_name, -6) ~= " Boost" then

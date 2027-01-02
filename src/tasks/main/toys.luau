@@ -216,9 +216,9 @@ Manager.Add("toys", function(context, rbc)
 	end
 
 	if wealth_only then
-		next_wealth_wake = os.clock() + cooldown
+		next_wealth_wake = os.clock() + math.min(cooldown, 60)
 	else
-		next_wake = os.clock() + cooldown
+		next_wake = os.clock() + math.min(cooldown, 60)
 	end
 
 	return true
