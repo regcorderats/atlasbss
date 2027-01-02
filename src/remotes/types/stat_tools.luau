@@ -9,4 +9,5 @@ export type StatTools = {
 	CheckIfRoboBearChallengeIsActive: (data: Types.ClientStatCache?) -> boolean,
 	CheckIfRoboBearChallengeRoundIsRunning: (data: Types.ClientStatCache?) -> boolean,
 	GetRoboBearChallengeRound: (data: Types.ClientStatCache?) -> number?,
+	GetDiscoveredGiftedTypesCount: (data: Types.ClientStatCache?) -> number,
 }

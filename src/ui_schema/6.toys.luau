@@ -161,6 +161,74 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 		--todo auto blender
 	}),
 
+	UI.NavBar("Amulets", {
+		UI.Folder("Auto Roll SSA", {
+			UI.Switch("Auto Roll SSA", "ssa_roll", false, {
+				Tooltip = "Automatically moves to Star Hall and rolls Supreme Star Amulets until a matching Double Passive hits. Leaves the Keep/Replace dialog open on match.",
+			}),
+			UI.Dropdown("Roll Mode", "ssa_roll_mode", {
+				"Double Passive Auto (500B)",
+				"Roll Chay -> Double Passive (10B)",
+			}, "Double Passive Auto (500B)", { Width = 240 }),
+			UI.Slider("Delay Between Rolls (ms)", "ssa_roll_delay", 100, 1500, 250, {
+				Step = 50,
+				Tooltip = "Pause after rejecting a non-matching SSA before rolling again.",
+			}),
+			UI.Switch("Send Webhook On Match", "ssa_roll_webhook", true, {
+				Tooltip = "Sends a Discord webhook alert with all rolled stats & passives when a matching SSA is found.",
+			}),
+			UI.Space(6),
+			UI.Label("Status: Idle", "ssa_roll_status"),
+			UI.Label("Rolls: 0 | Double Passives: 0 | Spent: 0", "ssa_roll_counter"),
+			UI.Label("Last: None", "ssa_roll_last"),
+		}, { Enabled = true }),
+
+		UI.Folder("SSA Filters", {
+			UI.Dropdown(
+				"Passive Filter",
+				"ssa_passives",
+				{
+					"Pop Star",
+					"Scorching Star",
+					"Gummy Star",
+					"Star Saw",
+					"Star Shower",
+					"Guiding Star",
+				},
+				nil,
+				{
+					Multiple = true,
+					Width = 230,
+					Tooltip = "Empty = any Double Passive. 1 selected = must contain it. 2 selected = exact pair. 3+ selected = any pair among selected.",
+				}
+			),
+			UI.Dropdown(
+				"Stats Filter",
+				"ssa_stats",
+				{
+					"Red Pollen",
+					"Blue Pollen",
+					"White Pollen",
+					"Pollen",
+					"Bee Gather Pollen",
+					"Instant Conversion",
+					"Convert Rate",
+					"Critical Chance",
+					"Bee Ability Rate",
+				},
+				nil,
+				{
+					Multiple = true,
+					Width = 230,
+					Tooltip = "Leave empty to accept ANY stats. Select stats you want on the rolled SSA.",
+				}
+			),
+			UI.Slider("Min Matching Stats (0 = All)", "ssa_min_stats", 0, 5, 0, {
+				Tooltip = "0 = must have ALL selected stats (up to 5). Set e.g. 4 with 5 stats selected to stop on 4/5 or 5/5.",
+			}),
+		}, { Right = true, Enabled = true }),
+	}),
+
 	--[[ UI.Folder("Progression", {
 		UI.Label("Documentation and hive features are not done yet"),
 		UI.Label("Default route is blue."),

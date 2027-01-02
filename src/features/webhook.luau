@@ -1516,6 +1516,41 @@ const function Refresh()
 	end
 end
 
+const function SendSsaMatch(rolls: number, doubles: number, spent: number, passives: { string }, stat_lines: { string })
+	const url = StateConfig.webhook_url
+	if not is_valid_url(url) then
+		return
+	end
+
+	const passive_str = if #passives > 0 then table.concat(passives, " + ") else "Double Passive"
+	const stats_block = if #stat_lines > 0 then "```\n" .. table.concat(stat_lines, "\n") .. "\n```" else "N/A"
+	const first_passive = passives[1]
+	const p_spec = if first_passive then BssIcons.GetPassiveIcon(first_passive) else nil
+	const p_thumb = if p_spec and p_spec.AssetId then BssIcons.GetThumbUrl(p_spec.AssetId, "150x150") else nil
+
+	const embed: { [string]: any } = {
+		author = {
+			name = `Supreme Star Amulet Found - {get_player_label()}`,
+			icon_url = get_bss_avatar_url(),
+		},
+		title = `★ {passive_str}`,
+		description = stats_block,
+		color = 0xFACC15,
+		fields = {
+			{ name = "Total Rolls", value = tostring(rolls), inline = true },
+			{ name = "Double Passives Seen", value = tostring(doubles), inline = true },
+			{ name = "Honey Spent", value = FormatNum(spent), inline = true },
+		},
+		footer = { text = "RewardsPopUp left open in-game — inspect and click Replace!" },
+		timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+	}
+	if p_thumb then
+		embed.thumbnail = { url = p_thumb }
+	end
+
+	send_embeds(url, { embed }, "Failed to send SSA match webhook:")
+end
+
 const function SendDisconnect(reason: string?)
 	if not StateConfig.webhook_disconnect or not is_valid_url(StateConfig.webhook_url) then
 		return
@@ -1558,6 +1593,7 @@ return {
 	RecordPlanter = RecordPlanter,
 	SendTest = SendTest,
 	SendGraphTest = SendGraphTest,
+	SendSsaMatch = SendSsaMatch,
 	SendDisconnect = SendDisconnect,
 	Refresh = Refresh,
 }
