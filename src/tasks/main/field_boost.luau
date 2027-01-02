@@ -11,6 +11,10 @@ const GetBuffTile = require("@s/remotes").GetBuffTile
 const MIN_TIME_LEFT = 30
 
 Manager.Add("field_boost", function()
+	if StateConfig.boosters_smart then
+		return true
+	end
+
 	const now = workspace:GetServerTimeNow()
 	const blacklist = StateConfig.boosters_fields_bl
 	const min_boost = StateConfig.boosters_min
