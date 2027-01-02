@@ -7,6 +7,7 @@ const Context = State.Context
 const Remotes = require("@s/remotes")
 const SecureCall = require("@s/remotes/secure_call")
 const ServerTime = require("@s/utils/server_time")
+const DebugLog = require("@s/utils/debug_log")
 const Services = require("@s/services")
 const Player = Services.LocalPlayer
 const WaitWhile = Services.WaitWhile
@@ -218,6 +219,7 @@ const function Donate(): DonateOutcome
 	const before_ts = if data.SystemTimes then data.SystemTimes.WindShrine else nil
 	const console = assert(State.Console)
 	console.Status(nil, `Donating {amount}x {display_name or donate_item} to Wind Shrine`)
+	DebugLog.Record("SHRINE", `Donate start: {amount}x {donate_item}`)
 
 	-- WindShrineDonation is a RemoteFunction:InvokeServer; run asynchronously with a strict timeout
 	-- so lag/packet drops can NEVER freeze the main farm loop AFK on the Wind Shrine platform.
@@ -254,6 +256,7 @@ const function Donate(): DonateOutcome
 			local_donate_clock = os.clock()
 			server_ready_clock = nil
 			Remotes.Event.WindShrineTrigger()
+			DebugLog.Record("SHRINE", `Donate success: {amount}x {donate_item}`)
 			close_shrine_gui()
 			return "donated"
 		end
@@ -288,6 +291,7 @@ const function Donate(): DonateOutcome
 		const synced_rem = time_left(Remotes.Cache())
 		const exact_rem = if parsed and parsed > 0 then math.max(parsed, synced_rem) else math.max(synced_rem, 30)
 		server_ready_clock = os.clock() + exact_rem + COOLDOWN_BUFFER
+		DebugLog.Record("SHRINE", `On cooldown: {math.ceil(exact_rem)}s left (raw="{msg}")`)
 		console.Log(`Wind Shrine: Still on cooldown ({math.ceil(exact_rem)}s left), rescheduling`)
 		close_shrine_gui()
 		return "cooldown"
@@ -313,6 +317,7 @@ const function Donate(): DonateOutcome
 	end
 
 	Remotes.Event.WindShrineTrigger()
+	DebugLog.Record("SHRINE", `Donate success: {amount}x {donate_item}`)
 
 	-- Brief settle window for chimes/rewards without ever falsely failing if ClientStatCache is slow
 	WaitWhile(function()

@@ -3,6 +3,7 @@ const Order = require("@s/tasks/order")
 
 const State = require("@s/state")
 const Context = State.Context
+const DebugLog = require("@s/utils/debug_log")
 
 export type Task = {
 	read Name: Types.TaskName,
@@ -142,6 +143,9 @@ const function Cancel(
 
 	if cancel then
 		Context[cancel_key] = true
+		if cancel_key == "Cancelled" then
+			DebugLog.Record("CANCEL", `Cancel({name}, {tostring(bool)}) interrupted {task.Name}`)
+		end
 	end
 end
 
@@ -151,6 +155,7 @@ const function CancelTask1(name: Types.TaskName)
 
 	if t1 and prio and prio < t1.Priority then
 		Context.Cancelled = true
+		DebugLog.Record("CANCEL", `CancelTask1({name}) interrupted {t1.Name}`)
 	end
 end
 

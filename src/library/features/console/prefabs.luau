@@ -3,11 +3,11 @@ const CreateBarButton = require("@s/library/elements/button_bar")
 
 local log_label_instance: TextLabel?
 
-const function create_action_button(parent: GuiObject, name: string, x: number): TextButton
+const function create_action_button(parent: GuiObject, name: string, x: number, width: number?): TextButton
 	const button = CreateBarButton(parent, name, UDim2.fromOffset(x, 2))
 	button.Name = name .. "Button"
 	button.BackgroundTransparency = 0
-	button.Size = UDim2.fromOffset(60, 20)
+	button.Size = UDim2.fromOffset(width or 60, 20)
 	return button
 end
 
@@ -47,6 +47,7 @@ const function CreateConsole()
 		Layout = layout,
 		CopyButton = create_action_button(controls, "Copy", 0),
 		ClearButton = create_action_button(controls, "Clear", 64),
+		DebugButton = create_action_button(controls, "Debug Dump", 128, 86),
 	}
 end
 

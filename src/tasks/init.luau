@@ -11,6 +11,7 @@ const Fallback = Manager.Fallback
 
 const IsPlayerFrozen = require("@s/remotes").IsPlayerFrozen
 const Tasks = require("@s/core/tasks")
+const DebugLog = require("@s/utils/debug_log")
 
 const Services = require("@s/services")
 const Player = Services.LocalPlayer
@@ -18,6 +19,7 @@ const RunService = Services.RunService
 
 const TASK_ERROR_INTERVAL = 1
 const last_task_error: { [string]: number? } = {}
+local last_logged_task1: string? = nil
 
 const function should_skip(skip_conditions: { Types.TaskSkipCondition? }): boolean
 	for _, v in skip_conditions do
@@ -47,6 +49,10 @@ const function run_task(data: Types.Task, fallback: boolean): (boolean | string)
 	else
 		State.Task1 = data
 		State.Task2 = nil
+		if last_logged_task1 ~= data.Name then
+			last_logged_task1 = data.Name
+			DebugLog.Record("TASK", `Enter Task1={data.Name}`)
+		end
 	end
 
 	const identity = getthreadidentity()
@@ -72,6 +78,7 @@ const function run_task(data: Types.Task, fallback: boolean): (boolean | string)
 
 	if not last or now - last >= TASK_ERROR_INTERVAL then
 		last_task_error[data.Name] = now
+		DebugLog.Record("ERROR", `Task {data.Name}: {tostring(result)}`)
 
 		const shown, reason = pcall(function()
 			const notify = assert(State.Notify)

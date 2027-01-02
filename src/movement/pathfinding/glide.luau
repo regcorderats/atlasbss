@@ -119,8 +119,9 @@ const function calculate_flight(player: PlayerStats, distance: number, rise: num
 
 	const peak_time = jump_speed / gravity
 	const slope = GLIDE_FALL_SPEED / GLIDE_SPEED
-	const slowing = (GLIDE_SPEED - walk_speed) / COAST_DECELERATION
-	const height_margin = 3 + margin * 0.5
+	const min_clearance = 0.5 + margin * 0.15
+	-- Prefer landing points where the glider naturally reaches the ground without cutting off mid-air
+	const max_touchdown_height = 4.5 + margin * 0.45
 
 	local open = MIN_OPEN_TIME
 	while true do
@@ -130,32 +131,29 @@ const function calculate_flight(player: PlayerStats, distance: number, rise: num
 		end
 
 		const height = jump_speed * open - gravity / 2 * open * open - rise
-		const height_left = height - remaining * slope - height_margin
+		const height_at_target = height - remaining * slope
 
-		if height_left >= 0 then
-			local fall = math.sqrt(height_left / (gravity / 2 + slope * COAST_DECELERATION / 2))
-
-			if fall > slowing then
-				const lost = GLIDE_FALL_SPEED - slope * walk_speed
-				const slowed = coast_distance(player, slowing) - walk_speed * slowing
-
-				const left = height_left + slope * slowed
-				fall = (math.sqrt(lost * lost + 2 * gravity * left) - lost) / gravity
-			end
-
-			const coast = coast_distance(player, fall)
-			if coast < remaining then
-				const glide = remaining - coast
-
+		if height_at_target >= min_clearance then
+			-- Glide all the way to natural ground touchdown (no premature mid-air fold/coast)
+			const extra_drop_dist = math.max(0, height_at_target - max_touchdown_height) / slope
+			const total_glide_dist = remaining + extra_drop_dist
+			if height_at_target <= max_touchdown_height then
 				return {
-					Time = open + HOVER_TIME + glide / GLIDE_SPEED + fall,
+					Time = open + HOVER_TIME + remaining / GLIDE_SPEED,
 					OpenTime = open,
-					CoastDistance = coast,
-					CloseHeight = height - glide * slope,
+					CoastDistance = 0,
+					CloseHeight = height_at_target,
 				}
 			end
 
-			return nil
+			-- Steep drop (e.g. GlideOnly from high ledge): fly over target then descend cleanly
+			const fall = fall_time(player, height_at_target)
+			return {
+				Time = open + HOVER_TIME + math.min(remaining, total_glide_dist) / GLIDE_SPEED + fall,
+				OpenTime = open,
+				CoastDistance = 0,
+				CloseHeight = height_at_target,
+			}
 		end
 
 		if open >= peak_time then
@@ -215,7 +213,8 @@ const function is_flight_clear(from: Vector3, to: Vector3, flight: Flight, playe
 	local last = from
 
 	for _, point in points do
-		if workspace:Blockcast(rotation + last, box_size, point - last, params) then
+		const delta = point - last
+		if delta.Magnitude > 0.05 and workspace:Blockcast(rotation + last, box_size, delta, params) then
 			return false
 		end
 
@@ -506,8 +505,7 @@ const function do_glide(
 	end
 
 	const started = os.clock()
-	const end_time = started + flight.Time + 2
-	const close_buffer = margin * 0.6
+	const end_time = started + flight.Time + 2.5
 
 	const open_time = flight.OpenTime
 	local opening, opened, closing, closed = false, false, false, false
@@ -543,8 +541,12 @@ const function do_glide(
 				opened = toggle_glider(humanoid, root, true)
 			end
 		elseif not closed then
-			const fall = fall_time(player, position.Y - target.Y)
-			closing = closing or remaining <= coast_distance(player, fall) + close_buffer
+			-- Keep movement glider open all the way until natural ground touchdown!
+			-- Only fold mid-air if we already passed directly over a steep drop target while still >6 studs high.
+			const passed_high_target = remaining <= -1.5 and (position.Y - target.Y) > 6
+			if passed_high_target then
+				closing = true
+			end
 
 			if closing then
 				closed = toggle_glider(humanoid, root, false)

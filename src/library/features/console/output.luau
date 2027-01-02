@@ -3,6 +3,7 @@ const RunService = require("@s/services").RunService
 
 const Serializer = require("@s/utils/leopard-syn")
 const Prefabs = require("@s/library/features/console/prefabs")
+const DebugLog = require("@s/utils/debug_log")
 
 const MAX_LOG_ROWS = 30
 const INFO_COLOR = Color3.new(1, 1, 1)
@@ -149,8 +150,12 @@ return function(box: ScrollingFrame, layout: UIListLayout)
 	end
 
 	const function print(message_type: string, color: Color3, ...: unknown)
+		const formatted = format_values(...)
+		if message_type == "Warn" or message_type == "Error" then
+			DebugLog.Record(string.upper(message_type), formatted)
+		end
 		const timestamp = `[{os.date("%X")}] [{message_type}] `
-		const lines = format_values(...):split("\n")
+		const lines = formatted:split("\n")
 		lines[1] = timestamp .. lines[1]
 		append_lines(lines, color)
 	end

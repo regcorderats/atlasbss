@@ -1,6 +1,7 @@
 const SetupWindow = require("@s/library/elements/window")
 const Prefabs = require("@s/library/features/console/prefabs")
 const CreateOutput = require("@s/library/features/console/output")
+const DebugLog = require("@s/utils/debug_log")
 
 const Services = require("@s/services")
 const GuiService = Services.GuiService
@@ -26,6 +27,7 @@ return function(parent: ScreenGui, main_window: GuiObject): Console
 	const output = CreateOutput(console.Box, console.Layout)
 	console.CopyButton.Activated:Connect(output.Copy)
 	console.ClearButton.Activated:Connect(output.Clear)
+	console.DebugButton.Activated:Connect(DebugLog.CopyDump)
 
 	const function Toggle()
 		if main.Visible then

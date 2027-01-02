@@ -39,7 +39,16 @@ return function(target: Vector3, delay: number, duration: number): boolean
 			return false
 		end
 
-		humanoid.Jump = true
+		-- Only fold glider mid-air when directly over a high destination; otherwise let glider touch down naturally
+		const horiz_sq = DistanceSq(root.Position, target)
+		const height_above = root.Position.Y - target.Y
+		if horiz_sq <= 36 and height_above > 8 then
+			humanoid.Jump = true
+			task.wait(0.05)
+			humanoid.Jump = false
+		elseif humanoid.FloorMaterial == Enum.Material.Air then
+			MoveTowardFor(humanoid, root, target, 2.5)
+		end
 	end
 
 	return WaitUntilLanded(character, humanoid)
