@@ -48,14 +48,17 @@ const function on_event(text: string, ...: unknown): ...unknown
 	elseif string.find(text, "Gummy Siege", 1, true) and string.find(text, "over", 1, true) then
 		Items.GummyBeaconField = nil
 		Items.GummyBeaconEnd = nil
-	elseif type(text) == "string" and string.find(text, "Dice", 1, true) then
-		for field_name in Field.FieldNames do
-			if string.find(text, field_name, 1, true) then
-				Items.LastDiceAlert = {
-					Text = text,
-					Time = os.clock(),
-				}
-				break
+	elseif type(text) == "string" then
+		const lower = string.lower(text)
+		if string.find(lower, "dice", 1, true) and string.find(lower, "boost", 1, true) then
+			for field_name in Field.FieldNames do
+				if string.find(text, field_name, 1, true) then
+					Items.LastDiceAlert = {
+						Text = text,
+						Time = os.clock(),
+					}
+					break
+				end
 			end
 		end
 	end
