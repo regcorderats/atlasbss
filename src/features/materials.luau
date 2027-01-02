@@ -26,6 +26,7 @@ type MaterialData = {
 	Name: Material,
 	DefaultInterval: number, -- minutes (or seconds when Seconds is set)
 	Seconds: number?, -- minimum slider value in seconds
+	MaxInterval: number?, -- maximum slider value (defaults to 60)
 	MinCooldown: number, -- real BSS server cooldown in seconds
 	RequiresField: boolean?,
 }
@@ -39,7 +40,14 @@ const List: { MaterialData } = {
 	{ Name = "Snowflake", DefaultInterval = 3, Seconds = 3, MinCooldown = 3 },
 	{ Name = "Blue Extract", DefaultInterval = 10, MinCooldown = 1 },
 	{ Name = "Red Extract", DefaultInterval = 10, MinCooldown = 1 },
-	{ Name = "Jelly Beans", DefaultInterval = 1, MinCooldown = 30, RequiresField = true },
+	{
+		Name = "Jelly Beans",
+		DefaultInterval = 30,
+		Seconds = 30,
+		MaxInterval = 300,
+		MinCooldown = 30,
+		RequiresField = true,
+	},
 	{ Name = "Cloud Vial", DefaultInterval = 3, MinCooldown = 1, RequiresField = true },
 	{ Name = "Glitter", DefaultInterval = 15, MinCooldown = 905, RequiresField = true },
 	{ Name = "Tropical Drink", DefaultInterval = 10, MinCooldown = 1 },
