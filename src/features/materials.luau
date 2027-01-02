@@ -67,22 +67,16 @@ const OVERRIDDEN_BY: { read [Material]: { string }? } = {
 	["Purple Potion"] = { "Super Smoothie" },
 }
 
-const NON_FARM_TASK1: { read [string]: boolean? } = {
-	menus = true,
-	hive = true,
-	amulet = true,
-	toys = true,
-	dapper_shop = true,
-	nectar_condenser = true,
-	stacker = true,
-	boosters = true,
-	claim_quests = true,
-	hidden_stickers = true,
-	planters = true,
-	progression = true,
-	king_beetle = true,
-	tunnel_bear = true,
-	ant_challenge = true,
+-- Explicit allowlist of normal autofarming main tasks for Smart Use Material.
+-- Blocks RBC, quests, bosses, mobs, sprouts, puffshrooms, badges, planters, toys, etc.
+-- even when the player happens to stand on their selected Autofarm field.
+const ALLOWED_SMART_FARM_TASK1: { read [string]: boolean? } = {
+	set_field = true,
+	field_boost = true,
+	field_winds = true,
+	guiding = true,
+	gummy_beacon = true,
+	planter_field = true,
 }
 
 const NON_FARM_TASK2: { read [string]: boolean? } = {
@@ -243,7 +237,57 @@ const function has_item_buff(name: Material): boolean
 	return GetBuffInfo(name) ~= nil
 end
 
-const function is_smart_farm_ready(physical_field: string?): boolean
+const function is_in_rbc(data: Types.ClientStatCache): boolean
+	const rc = data.RoboChallenges
+	if rc and rc.ActiveChallenge ~= nil then
+		return true
+	end
+
+	if Remotes.StatTools.CheckIfRoboBearChallengeIsActive(data) then
+		return true
+	end
+
+	const t1 = State.Task1
+	if t1 and (t1.Name == "rbc" or t1.Name == "rbc_start") then
+		return true
+	end
+
+	const pending = State.RoboBearPendingUntil
+	if pending and os.clock() < pending then
+		return true
+	end
+
+	return false
+end
+
+const function is_rbc_round_running(data: Types.ClientStatCache): boolean
+	const rc = data.RoboChallenges
+	const ch = if rc then rc.ActiveChallenge else nil
+	if not ch then
+		return false
+	end
+	const state = ch.RoundState
+	return state ~= nil and state ~= "Complete" and state ~= "Lost"
+end
+
+const function is_smart_farm_ready(physical_field: string?, data: Types.ClientStatCache, in_rbc: boolean): boolean
+	const t2 = State.Task2
+	if t2 and NON_FARM_TASK2[t2.Name] then
+		return false
+	end
+
+	const t1 = State.Task1
+	if in_rbc then
+		-- Only reached when materials_in_rbc is explicitly enabled
+		if not is_rbc_round_running(data) then
+			return false
+		end
+		if not t1 or t1.Name ~= "rbc" then
+			return false
+		end
+		return physical_field ~= nil and physical_field == State.FieldName
+	end
+
 	const target_field = StateConfig.field
 	if type(target_field) ~= "string" or target_field == "" then
 		return false
@@ -253,13 +297,7 @@ const function is_smart_farm_ready(physical_field: string?): boolean
 		return false
 	end
 
-	const t2 = State.Task2
-	if t2 and NON_FARM_TASK2[t2.Name] then
-		return false
-	end
-
-	const t1 = State.Task1
-	if t1 and NON_FARM_TASK1[t1.Name] then
+	if not t1 or not ALLOWED_SMART_FARM_TASK1[t1.Name] then
 		return false
 	end
 
@@ -302,8 +340,12 @@ const function Run(
 	const times = data.PlayerActiveTimes
 
 	const physical_field = FindField(State.Root.Position)
-	const smart_ok = if StateConfig.materials_smart == true then is_smart_farm_ready(physical_field) else true
-	const use_config = StateConfig.materials == true and not (options and options.Skip) and smart_ok
+	const in_rbc = is_in_rbc(data)
+	const rbc_ok = not in_rbc or StateConfig.materials_in_rbc == true
+	const smart_ok = if StateConfig.materials_smart == true
+		then is_smart_farm_ready(physical_field, data, in_rbc)
+		else true
+	const use_config = StateConfig.materials == true and not (options and options.Skip) and rbc_ok and smart_ok
 	const has_star_saw = data.Abilities and data.Abilities["Star Saw"] ~= nil
 
 	const now = workspace:GetServerTimeNow()
@@ -349,6 +391,11 @@ const function Run(
 		end
 
 		if not use and use_config and StateConfig[material.Enabled] == true then
+			-- When Smart Booster is active outside RBC, let Smart Booster own Glitter timing
+			if name == "Glitter" and not in_rbc and StateConfig.boosters_smart == true then
+				continue
+			end
+
 			if material.RequiresField and physical_field == nil then
 				continue
 			end

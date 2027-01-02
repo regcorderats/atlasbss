@@ -85,6 +85,26 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 			UI.Slider("Minimum Field Boost To Farm", "boosters_min", 1, 4, 1),
 			UI.Slider("Wanted Field Boost", "boosters_wanted", 1, 4, 1),
 			UI.Slider("Min Time Left To Roll Dice", "boosters_dice_time", 0, 120, 90),
+
+			UI.Space(6),
+			UI.Switch("Smart Booster", "boosters_smart", false, {
+				Tooltip = "Glitter-first staggered loop on your Autofarm field: uses Glitter first, rolls selected Dice after the stagger delay so boost outlasts Glitter CD, then alternates Glitter and Dice near expiry.",
+			}),
+			UI.Dropdown("Smart Boost Dice", "boosters_smart_dice", {
+				"Field Dice",
+				"Smooth Dice",
+				"Loaded Dice",
+			}, nil, { Multiple = true, Indent = true, ShowIf = { Id = "boosters_smart" } }),
+			UI.Slider("Dice Delay After Glitter (secs)", "boosters_smart_delay", 30, 180, 60, {
+				Step = 10,
+				Indent = true,
+				ShowIf = { Id = "boosters_smart" },
+			}),
+			UI.Slider("Refresh Boost At (secs left)", "boosters_smart_refresh", 30, 150, 60, {
+				Step = 10,
+				Indent = true,
+				ShowIf = { Id = "boosters_smart" },
+			}),
 		}, { Enabled = true }),
 
 		UI.Folder("Wind Shrine", {
@@ -148,7 +168,12 @@ return UI.Tab("Toys", "rbxassetid://10747361919", {
 			UI.Switch("Smart Use Material", "materials_smart", false, {
 				Indent = true,
 				ShowIf = { Id = "materials" },
-				Tooltip = "Only use Auto Materials while actively farming inside your selected Autofarm field (pauses at hive, in transit, and on other fields).",
+				Tooltip = "Only use Auto Materials while actively autofarming inside your selected Autofarm field (pauses during quests, bosses, puffs, sprouts, hive, and transit).",
+			}),
+			UI.Switch("Use Materials In RBC", "materials_in_rbc", false, {
+				Indent = true,
+				ShowIf = { Id = "materials" },
+				Tooltip = "Allow Auto Materials during Robo Bear Challenge. When OFF, Auto Materials is strictly paused throughout RBC even while standing on your target field.",
 			}),
 			UI.Button("Configure Materials", "materials_open"),
 		}, { Enabled = true }),

@@ -1,3 +1,4 @@
+const Types = require("@s/types")
 const Manager = require("@s/core/manager")
 const State = require("@s/state")
 
@@ -15,7 +16,15 @@ const Toys = require("@s/features/toys")
 const WaitWhile = require("@s/services").WaitWhile
 
 const MAX_ROLLS_PER_PASS = 8
+const MAX_SMART_ROLLS_PER_PASS = 20
 const GLITTER_COOLDOWN = 906
+const GLITTER_SAFE_MARGIN = 15
+const SMART_URGENT_SECONDS = 35
+
+type DiceName = "Field Dice" | "Smooth Dice" | "Loaded Dice"
+
+const SMART_DICE_NORMAL_ORDER: { DiceName } = { "Field Dice", "Smooth Dice", "Loaded Dice" }
+const SMART_DICE_URGENT_ORDER: { DiceName } = { "Loaded Dice", "Smooth Dice", "Field Dice" }
 
 const BOOSTER_TOYS: { { Name: string, Fields: { string } } } = {
 	{
@@ -55,6 +64,8 @@ const DICE_COOLDOWNS: { [string]: number } = {
 }
 
 local next_wake = 0
+local smart_stagger_field: string? = nil
+local smart_stagger_at = 0
 const failures: { [string]: number } = {}
 const retry_at: { [string]: number } = {}
 
@@ -157,7 +168,7 @@ const function is_satisfied(stacks: number, time_left: number, wanted: number, d
 	return true
 end
 
-const function get_dice_order(needed: number): { "Field Dice" | "Smooth Dice" | "Loaded Dice" }
+const function get_dice_order(needed: number): { DiceName }
 	if needed >= 3 then
 		return { "Loaded Dice", "Smooth Dice", "Field Dice" }
 	elseif needed == 2 then
@@ -166,9 +177,326 @@ const function get_dice_order(needed: number): { "Field Dice" | "Smooth Dice" | 
 	return { "Field Dice", "Smooth Dice", "Loaded Dice" }
 end
 
+const function get_field_boost(field: string): (number, number)
+	const tile = GetBuffTile(`{field} Boost`)
+	if not tile or type(tile.TimerStart) ~= "number" or type(tile.TimerDur) ~= "number" then
+		return 0, 0
+	end
+
+	const now = workspace:GetServerTimeNow()
+	const rem = tile.TimerDur - (now - tile.TimerStart)
+	if rem <= 0 then
+		return 0, 0
+	end
+
+	return tile.Combo or 0, rem
+end
+
+const function has_selected_smart_dice(smart_dice: { [string]: boolean? }): boolean
+	return smart_dice["Field Dice"] == true or smart_dice["Smooth Dice"] == true or smart_dice["Loaded Dice"] == true
+end
+
+const function pick_smart_dice(
+	smart_dice: { [string]: boolean? },
+	data: Types.ClientStatCache,
+	urgent: boolean
+): DiceName?
+	const order = if urgent then SMART_DICE_URGENT_ORDER else SMART_DICE_NORMAL_ORDER
+	for _, dice_name in order do
+		if smart_dice[dice_name] == true and (data.Eggs[DICE_EGG_KEYS[dice_name]] or 0) > 0 then
+			return dice_name
+		end
+	end
+	return nil
+end
+
+const function use_smart_glitter(
+	context: Types.Context,
+	data: Types.ClientStatCache,
+	target: string,
+	reason: string
+): boolean
+	if not move_into_field(target) then
+		return false
+	end
+	if context.Cancelled then
+		return false
+	end
+
+	const before_stacks, before_rem = get_field_boost(target)
+	const console = assert(State.Console)
+	console.Status(true, `Smart Booster: Using Glitter in {target} ({reason})`)
+	console.Log(`Smart Booster: Using Glitter in {target} ({reason})`)
+
+	const times = data.PlayerActiveTimes
+	const prev_ts = times.Glitter
+	const sent_at = workspace:GetServerTimeNow()
+	Remotes.Event.PlayerActivesCommand({ Name = "Glitter" })
+	times.Glitter = sent_at
+
+	WaitWhile(function()
+		const new_stacks, new_rem = get_field_boost(target)
+		return not context.Cancelled and new_stacks == before_stacks and new_rem <= before_rem + 10
+	end, 2.5)
+
+	if context.Cancelled then
+		return false
+	end
+
+	const after_stacks, after_rem = get_field_boost(target)
+	const ok = after_stacks > before_stacks or after_rem > before_rem + 10
+	if ok then
+		console.Log(`Smart Booster: Glitter applied on {target} (x{after_stacks}, {math.floor(after_rem)}s left)`)
+	else
+		times.Glitter = prev_ts
+	end
+	return ok
+end
+
+const function roll_smart_dice(
+	context: Types.Context,
+	data: Types.ClientStatCache,
+	smart_dice: { [string]: boolean? },
+	target: string,
+	reason: string
+): boolean
+	const times = data.PlayerActiveTimes
+	const console = assert(State.Console)
+	const before_stacks, before_rem = get_field_boost(target)
+
+	for _ = 1, MAX_SMART_ROLLS_PER_PASS do
+		if context.Cancelled then
+			return false
+		end
+
+		const cur_stacks, cur_rem = get_field_boost(target)
+		if cur_stacks > before_stacks or (cur_stacks > 0 and cur_rem > before_rem + 15) then
+			return true
+		end
+
+		const urgent = cur_stacks > 0 and cur_rem <= SMART_URGENT_SECONDS
+		const chosen = pick_smart_dice(smart_dice, data, urgent)
+		if not chosen then
+			return false
+		end
+
+		if chosen == "Loaded Dice" and not move_into_field(target) then
+			return false
+		end
+		if context.Cancelled then
+			return false
+		end
+
+		const cd = DICE_COOLDOWNS[chosen]
+		const last = times[chosen]
+		const now = workspace:GetServerTimeNow()
+		const wait_cd = if last then cd - (now - last) else 0
+		if wait_cd > 0 then
+			WaitWhile(function()
+				return not context.Cancelled
+			end, wait_cd)
+			if context.Cancelled then
+				return false
+			end
+		end
+
+		const egg_key = DICE_EGG_KEYS[chosen]
+		const prev_count = data.Eggs[egg_key] or 0
+		console.Status(true, `Smart Booster: Rolling {chosen} for {target} ({reason})`)
+		Remotes.Event.PlayerActivesCommand({ Name = chosen })
+		times[chosen] = workspace:GetServerTimeNow()
+
+		WaitWhile(function()
+			if context.Cancelled then
+				return false
+			end
+			const new_stacks, new_rem = get_field_boost(target)
+			if new_stacks > before_stacks or (new_stacks > 0 and new_rem > before_rem + 15) then
+				return false
+			end
+			return (data.Eggs[egg_key] or 0) >= prev_count
+		end, math.max(cd, 2.0))
+
+		if context.Cancelled then
+			return false
+		end
+
+		const after_stacks, after_rem = get_field_boost(target)
+		if after_stacks > before_stacks or (after_stacks > 0 and after_rem > before_rem + 15) then
+			console.Log(`Smart Booster: {chosen} hit {target} (x{after_stacks}, {math.floor(after_rem)}s left)`)
+			return true
+		end
+
+		task.wait(0.2)
+		const check_stacks, check_rem = get_field_boost(target)
+		if check_stacks > before_stacks or (check_stacks > 0 and check_rem > before_rem + 15) then
+			console.Log(`Smart Booster: {chosen} hit {target} (x{check_stacks}, {math.floor(check_rem)}s left)`)
+			return true
+		end
+	end
+
+	return false
+end
+
+const function run_smart_booster(context: Types.Context, data: Types.ClientStatCache): boolean
+	const rc = data.RoboChallenges
+	if (rc and rc.ActiveChallenge ~= nil) or Remotes.StatTools.CheckIfRoboBearChallengeIsActive(data) then
+		next_wake = os.clock() + 10
+		return true
+	end
+
+	const target = StateConfig.field
+	if type(target) ~= "string" or target == "" or not FieldAvailable(target) then
+		next_wake = os.clock() + 15
+		return true
+	end
+
+	const smart_dice = StateConfig.boosters_smart_dice
+	const stagger_delay = math.clamp(StateConfig.boosters_smart_delay, 30, 180)
+	const refresh_at = math.clamp(StateConfig.boosters_smart_refresh, 30, 150)
+
+	const now = workspace:GetServerTimeNow()
+	const times = data.PlayerActiveTimes
+	const last_glitter = times.Glitter
+	const glitter_elapsed = if last_glitter then math.max(0, now - last_glitter) else math.huge
+	const glitter_cd = if last_glitter then math.max(0, GLITTER_COOLDOWN - glitter_elapsed) else 0
+	const has_glitter = (data.Eggs.Glitter or 0) > 0
+	const dice_selected = has_selected_smart_dice(smart_dice)
+	const has_dice = pick_smart_dice(smart_dice, data, false) ~= nil
+
+	const stacks, boost_rem = get_field_boost(target)
+
+	if smart_stagger_field and (smart_stagger_field ~= target or stacks == 0 or boost_rem > glitter_cd + 12) then
+		smart_stagger_field = nil
+		smart_stagger_at = 0
+	end
+
+	-- Phase 1: No boost on target field -> open with Glitter FIRST
+	if stacks == 0 then
+		if not dice_selected then
+			const console = assert(State.Console)
+			console.Status(true, "Smart Booster: Select at least one dice in Smart Boost Dice")
+			next_wake = os.clock() + 10
+			return true
+		end
+
+		if has_glitter and glitter_cd <= 0 then
+			const ok = use_smart_glitter(context, data, target, "initial boost")
+			if context.Cancelled then
+				return false
+			end
+			if ok then
+				smart_stagger_field = target
+				smart_stagger_at = os.clock() + stagger_delay
+				next_wake = os.clock() + math.clamp(stagger_delay, 2, 15)
+			else
+				next_wake = os.clock() + 5
+			end
+			return true
+		end
+
+		-- Wait briefly if Glitter is about to come off CD so we open with Glitter first
+		if has_glitter and glitter_cd > 0 and glitter_cd <= 25 then
+			next_wake = os.clock() + math.clamp(glitter_cd + 0.5, 1, 10)
+			return true
+		end
+
+		-- Fallback: Glitter has long CD or out of stock -> start with selected Dice (boost will outlast Glitter CD)
+		if has_dice then
+			const hit = roll_smart_dice(context, data, smart_dice, target, "initial boost")
+			if context.Cancelled then
+				return false
+			end
+			next_wake = os.clock() + if hit then 10 else 3
+			return true
+		end
+
+		next_wake = os.clock() + math.clamp(if has_glitter then glitter_cd else 30, 5, 30)
+		return true
+	end
+
+	-- Detect manual Glitter start (fresh x1 boost whose timer <= remaining Glitter CD)
+	if
+		not smart_stagger_field
+		and stacks == 1
+		and glitter_cd > 0
+		and boost_rem <= glitter_cd + 12
+		and boost_rem > refresh_at + 60
+	then
+		smart_stagger_field = target
+		smart_stagger_at = os.clock() + math.max(0, stagger_delay - glitter_elapsed)
+	end
+
+	-- Phase 2: Initial stagger Dice (wait stagger_delay after opening Glitter, then roll Dice so boost_rem > glitter_cd)
+	if smart_stagger_field == target and boost_rem <= glitter_cd + 12 then
+		const wait_stagger = smart_stagger_at - os.clock()
+		if wait_stagger > 0 then
+			next_wake = os.clock() + math.clamp(wait_stagger, 1, 15)
+			return true
+		end
+
+		if has_dice then
+			const hit = roll_smart_dice(context, data, smart_dice, target, "stagger reset")
+			if context.Cancelled then
+				return false
+			end
+			if hit then
+				smart_stagger_field = nil
+				smart_stagger_at = 0
+				next_wake = os.clock() + 15
+			else
+				next_wake = os.clock() + 3
+			end
+			return true
+		end
+
+		next_wake = os.clock() + 20
+		return true
+	end
+
+	-- Phase 3: Refresh window (boost_rem <= refresh_at) -> alternate Glitter and Dice indefinitely
+	if boost_rem <= refresh_at then
+		if has_glitter and glitter_cd <= 0 then
+			const ok = use_smart_glitter(context, data, target, `refresh x{stacks}`)
+			if context.Cancelled then
+				return false
+			end
+			next_wake = os.clock() + if ok then 15 else 2
+			return true
+		end
+
+		-- If Glitter comes off CD with safe cushion before boost expires, wait for Glitter instead of spending Dice
+		if has_glitter and glitter_cd > 0 and glitter_cd <= boost_rem - GLITTER_SAFE_MARGIN then
+			next_wake = os.clock() + math.clamp(glitter_cd + 0.5, 0.5, 5)
+			return true
+		end
+
+		-- Glitter cannot refresh in time -> refresh with selected Dice (resets to 15:00 while Glitter finishes CD soon)
+		if has_dice then
+			const hit = roll_smart_dice(context, data, smart_dice, target, `refresh x{stacks}`)
+			if context.Cancelled then
+				return false
+			end
+			next_wake = os.clock() + if hit then 15 else 1
+			return true
+		end
+
+		next_wake = os.clock() + 5
+		return true
+	end
+
+	-- Phase 4: Boost healthy -> sleep until refresh window
+	next_wake = os.clock() + math.clamp(boost_rem - refresh_at, 2, 45)
+	return true
+end
+
 Manager.Add("boosters", function(context, rbc)
 	if os.clock() < next_wake and not rbc then
 		return true
+	end
+
+	if StateConfig.boosters_smart and not rbc then
+		return run_smart_booster(context, Remotes.Cache())
 	end
 
 	if StateConfig.rbc_booster_srbc and not rbc then
@@ -363,10 +691,13 @@ const function refresh()
 	table.clear(failures)
 	table.clear(retry_at)
 	next_wake = 0
+	smart_stagger_field = nil
+	smart_stagger_at = 0
 
-	const enabled = StateConfig.boosters_enabled
+	const smart = StateConfig.boosters_smart
+	const enabled = StateConfig.boosters_enabled or smart
 	Manager.Cancel("boosters", enabled, State.Task1, "Cancelled", true)
-	Manager.Cancel("field_boost", enabled, State.Task1, "Cancelled", true)
+	Manager.Cancel("field_boost", StateConfig.boosters_enabled and not smart, State.Task1, "Cancelled", true)
 end
 
 refresh()
@@ -379,6 +710,11 @@ for _, key in
 		"boosters_min",
 		"boosters_wanted",
 		"boosters_dice_time",
+		"boosters_smart",
+		"boosters_smart_dice",
+		"boosters_smart_delay",
+		"boosters_smart_refresh",
+		"field",
 	}
 do
 	Config.OnChange(key, refresh)
