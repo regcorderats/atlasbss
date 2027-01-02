@@ -172,6 +172,7 @@ export type ParticlesState = {
 
 	Guiding: { [Instance]: GuidingStarData? },
 	Fuzzbomb: { [Instance]: FuzzbombData? },
+	WaitingThorn: { [BasePart]: string? },
 }
 
 return function(items: Types.ItemsState)
@@ -196,4 +197,5 @@ return function(items: Types.ItemsState)
 	--Events
 	items.Guiding = {}
 	items.Fuzzbomb = {}
+	items.WaitingThorn = {}
 end

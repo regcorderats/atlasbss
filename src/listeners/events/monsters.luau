@@ -11,6 +11,7 @@ const EnabledTasks = Manager.EnabledTasks
 const Player = require("@s/services").LocalPlayer
 const Listeners = require("@s/core/listeners")
 const FindField = require("@s/movement/field").Find
+const Vicious = require("@s/features/vicious")
 
 const Mobs = Items.Mob
 const tracked_bosses: { [Instance]: BossKey? } = {}
@@ -99,23 +100,35 @@ const function added(instance: Instance)
 			return
 		end
 
-		const field = FindField(root.Position)
+		local field: string? = if vicious then Vicious.ResolveField(root.Position, 45) else FindField(root.Position)
+		if vicious and not field then
+			const deadline = os.clock() + 0.8
+			while os.clock() < deadline and instance.Parent and root.Parent and Listeners.Get("monsters1") do
+				task.wait(0.1)
+				field = Vicious.ResolveField(root.Position, 45)
+				if field then
+					break
+				end
+			end
+		end
+
 		if not field then
 			return
 		end
 
 		if vicious then
-			Items.Vicious = {
+			const vicious_data: Types.ViciousData = {
 				Instance = instance,
 				Gifted = string.find(name, "Gifted Vicious", 1, true) ~= nil,
 				Lvl = tonumber(string.match(name, "%d+")) or 1,
 				Field = field,
 				Root = root,
 			}
+			Items.Vicious = vicious_data
 
 			EnabledTasks.vicious = StateConfig.vicious
 			EnabledTasks.avoid_vicious = true
-			if StateConfig.vicious then
+			if StateConfig.vicious and Vicious.ShouldKill(vicious_data) then
 				Manager.CancelTask1("vicious")
 			end
 		else
